@@ -139,8 +139,8 @@ html{scroll-behavior:smooth}section,footer{scroll-margin-top:110px}
 @media(max-width:860px){.bar nav#nav{display:none}}
 @media(max-width:700px){.bar .r1{flex-wrap:wrap;gap:8px}.acts{order:-1;width:100%}.acts .files{margin-right:auto}.badge{order:-1}.bar .live{max-width:100%}.bar.compact .acts{display:none}section,footer{scroll-margin-top:120px}}
 @media(max-width:600px){.bar .segs{-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent)}}
-body:not([data-view=overview]) .ov,body:not([data-view=live]) .lv,body:not([data-view=splunk]) .sp,body[data-view=splunk] .acts{display:none!important}
-body[data-view=splunk] .bar .r1{display:none}
+body:not([data-view=overview]) .ov,body:not([data-view=live]) .lv,body:not([data-view=splunk]) .sp,body:not([data-view=setup]) .su,body[data-view=splunk] .acts,body[data-view=setup] .acts{display:none!important}
+body[data-view=splunk] .bar .r1,body[data-view=setup] .bar .r1{display:none}
 .guide{max-width:880px}
 .gt{font:600 clamp(26px,3vw,36px)/1.1 Spectral,Georgia,serif;letter-spacing:-.015em;margin:0 0 10px}
 .guide h3{font-size:18px;margin:36px 0 8px;display:flex;align-items:center;gap:10px}
@@ -184,7 +184,7 @@ body[data-view=splunk] .bar .r1{display:none}
     </div>
   </div>
   <div class="in r2">
-    <nav class="tabs" aria-label="Pages"><a href="#overview" data-v="overview">Overview</a><a href="#live" data-v="live" id="liveTab">Live</a><a href="#splunk" data-v="splunk">Splunk</a></nav>
+    <nav class="tabs" aria-label="Pages"><a href="#overview" data-v="overview">Overview</a><a href="#live" data-v="live" id="liveTab">Live</a><a href="#setup" data-v="setup">Set up</a><a href="#splunk" data-v="splunk">Splunk</a></nav>
     <nav id="nav" class="ov" aria-label="Sections"><a href="#chartSec">Charts</a><a href="#quiet">Quiet spells</a><a href="#sizeSec">File sizes</a><a href="#accSec">Accounts</a><a href="#summary">Summary</a></nav>
   </div>
 </div>
@@ -294,11 +294,114 @@ Pure-FTPd  AltLog xferlog:/var/log/pureftpd.log
 
 # copy them, rotations included, to your machine
 scp you@ftp-server:'/var/log/xferlog* /var/log/vsftpd.log*' .</pre>
-    <h3>Live view</h3>
-    <p>Run <code>ftpstream.py</code> on the FTP server and open this page through it. It loads the logs already on disk, then adds each new transfer within about a second. It only reads the logs and listens on localhost, so reach it through an SSH tunnel:</p>
-    <pre>ssh -L 8470:localhost:8470 you@ftp-server
-# then open http://localhost:8470</pre>
+    <h3>Live view and setup</h3>
+    <p>To run it live on the FTP server, open it by the server's public IP, or keep it running, see the <a href="#setup">Set up</a> tab.</p>
   </details>
+</section>
+
+<section class="band su" id="setupSec" style="padding-top:22px">
+  <div class="guide">
+  <h2 class="gt">Set up this page</h2>
+  <p class="sub">Two ways to use it. Neither needs Splunk or anything else installed: one HTML file, plus a small Python script if you want it live.</p>
+
+  <h3><span class="num">1</span>Just the page: open it and drop your logs</h3>
+  <p>Download <code>index.html</code> from <a href="https://github.com/kbcrumbs/ftp-traffic-charts">the repository</a> and open it in any browser. Drop your log files anywhere on the page, or use <b>Choose files</b>. Rotated <code>.gz</code> files work too. Everything runs in the browser; nothing is uploaded.</p>
+  <div class="code"><div class="ch"><span>shell, to fetch the logs</span><button type="button" class="cp">Copy</button></div><pre># copy them, rotations included, to your own machine
+scp you@ftp-server:&#x27;/var/log/xferlog* /var/log/vsftpd.log*&#x27; .</pre></div>
+  <p>Overview and the Splunk guide work fully. The Live tab shows the newest files in the logs you loaded, but nothing new arrives and there are no uploads in progress, because the page can't see the server.</p>
+
+  <h3><span class="num">2</span>Live: run it on the FTP server</h3>
+  <p><code>ftpstream.py</code> serves this page, loads the logs already on disk, and adds each new transfer within about a second. It needs Python 3.7 or newer and nothing else. It only reads: it never writes to the logs or touches the FTP server.</p>
+  <div class="code"><div class="ch"><span>shell, on the FTP server: get it</span><button type="button" class="cp">Copy</button></div><pre>sudo git clone https://github.com/kbcrumbs/ftp-traffic-charts /opt/ftp-traffic-charts
+# later, to update:
+sudo git -C /opt/ftp-traffic-charts pull</pre></div>
+  <p>It doesn't need root. Give it its own user that can read the logs; on most systems the <code>adm</code> group can.</p>
+  <div class="code"><div class="ch"><span>shell, on the FTP server: once</span><button type="button" class="cp">Copy</button></div><pre>sudo useradd --system --user-group --no-create-home --groups adm ftpstream</pre></div>
+  <div class="code"><div class="ch"><span>shell, on the FTP server: run it</span><button type="button" class="cp">Copy</button></div><pre>cd /opt/ftp-traffic-charts
+sudo -u ftpstream python3 ftpstream.py                                       # finds logs in the usual places
+sudo -u ftpstream python3 ftpstream.py /var/log/xferlog /var/log/vsftpd.log   # or name them</pre></div>
+  <p>By default it listens on <code>127.0.0.1:8470</code> only, so reach it through an SSH tunnel from your own machine:</p>
+  <div class="code"><div class="ch"><span>shell, on your own machine</span><button type="button" class="cp">Copy</button></div><pre>ssh -L 8470:localhost:8470 you@ftp-server
+# then open http://localhost:8470</pre></div>
+
+  <h3><span class="num">3</span>Open it by the server's public IP</h3>
+  <p>To reach it at <code>https://&lt;public-ip&gt;:8470</code> from anywhere, it needs three things: HTTPS so the password and the page are encrypted, a password, and a firewall that lets only you in. The page shows account names, client addresses and file names, so don't skip any of them.</p>
+  <p><b>a. Make a certificate for the IP.</b> This makes a self-signed one, valid for about two years:</p>
+  <div class="code"><div class="ch"><span>shell, on the FTP server: once</span><button type="button" class="cp">Copy</button></div><pre># replace 203.0.113.10 with the server&#x27;s public IP
+IP=203.0.113.10
+sudo mkdir -p /etc/ftpstream
+sudo openssl req -x509 -newkey rsa:2048 -nodes -days 825 \
+  -keyout /etc/ftpstream/key.pem -out /etc/ftpstream/cert.pem \
+  -subj &quot;/CN=$IP&quot; -addext &quot;subjectAltName=IP:$IP&quot;
+sudo chown root:ftpstream /etc/ftpstream/key.pem /etc/ftpstream/cert.pem
+sudo chmod 640 /etc/ftpstream/key.pem</pre></div>
+  <p><b>b. Run it on the network with HTTPS and a password.</b> Setting the password through <code>FTPSTREAM_AUTH</code> keeps it out of the process list.</p>
+  <div class="code"><div class="ch"><span>shell, on the FTP server</span><button type="button" class="cp">Copy</button></div><pre>cd /opt/ftp-traffic-charts
+sudo -u ftpstream FTPSTREAM_AUTH=&#x27;admin:pick-a-long-password&#x27; python3 ftpstream.py \
+  --host 0.0.0.0 --tls-cert /etc/ftpstream/cert.pem --tls-key /etc/ftpstream/key.pem
+# then open https://203.0.113.10:8470 and sign in</pre></div>
+  <p><b>c. Let only your address through.</b> If the server is with a cloud provider, open port 8470 for your address in its firewall or security group as well.</p>
+  <div class="code"><div class="ch"><span>shell, on the FTP server</span><button type="button" class="cp">Copy</button></div><pre># let only your own address in (find it with: curl https://ifconfig.me)
+sudo ufw allow from 198.51.100.25 to any port 8470 proto tcp</pre></div>
+  <p>The first time you open it, the browser warns that the certificate isn't trusted, because you made it yourself. Check it's your server and continue; the connection is still encrypted. To avoid the warning, give the server a domain name and put it behind a proxy that gets a free certificate (Caddy does it by itself), or keep using the SSH tunnel from step 2.</p>
+  <p>On a trusted local network you can skip HTTPS: <code>--host 0.0.0.0</code> with a password is enough, and it warns you that it's plain HTTP.</p>
+
+  <h3><span class="num">4</span>See uploads while they arrive (optional)</h3>
+  <p>The logs only record a file once it has finished. If your uploads arrive in a known folder under a name starting with a dot (<code>.report.csv</code>) and are renamed when done, name the folder and the Live tab shows each one with its size so far, its speed, and whether it has stalled.</p>
+  <div class="code"><div class="ch"><span>shell, on the FTP server</span><button type="button" class="cp">Copy</button></div><pre>sudo -u ftpstream python3 ftpstream.py --watch /srv/ftp/inbound                        # repeat --watch for more folders
+sudo -u ftpstream python3 ftpstream.py --watch /srv/ftp --watch-recursive --stall 600   # subfolders too; stalled after 10 min</pre></div>
+  <p>It lists the folder about once a second and reads each file's size and time; it never opens the files, so it can't get in the way of an upload. <code>.ftpquota</code>, <code>.htaccess</code> and similar files are ignored. The <code>ftpstream</code> user needs permission to list the folder.</p>
+
+  <h3><span class="num">5</span>Keep it running (systemd)</h3>
+  <div class="code"><div class="ch"><span>/etc/systemd/system/ftpstream.service</span><button type="button" class="cp">Copy</button></div><pre># /etc/systemd/system/ftpstream.service
+[Unit]
+Description=FTP traffic charts (live)
+After=network.target
+
+[Service]
+# add --watch /srv/ftp/inbound to see uploads in progress
+ExecStart=/usr/bin/python3 /opt/ftp-traffic-charts/ftpstream.py --host 0.0.0.0 \
+  --tls-cert /etc/ftpstream/cert.pem --tls-key /etc/ftpstream/key.pem
+User=ftpstream
+Group=ftpstream
+SupplementaryGroups=adm
+EnvironmentFile=/etc/ftpstream.env
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target</pre></div>
+  <div class="code"><div class="ch"><span>shell, on the FTP server</span><button type="button" class="cp">Copy</button></div><pre>echo &quot;FTPSTREAM_AUTH=admin:pick-a-password&quot; | sudo tee /etc/ftpstream.env
+sudo chmod 600 /etc/ftpstream.env    # systemd reads it before switching to the ftpstream user
+sudo systemctl daemon-reload
+sudo systemctl enable --now ftpstream
+systemctl status ftpstream           # should say active (running)</pre></div>
+
+  <h3><span class="num">6</span>Where your FTP server keeps its logs</h3>
+  <div class="scroll"><table>
+    <thead><tr><th>Server</th><th>Log</th><th>Setting that turns it on</th></tr></thead>
+    <tbody>
+      <tr><td>vsftpd</td><td><code>/var/log/xferlog</code></td><td><code>xferlog_enable=YES</code>, <code>xferlog_std_format=YES</code></td></tr>
+      <tr><td>vsftpd</td><td><code>/var/log/vsftpd.log</code></td><td><code>dual_log_enable=YES</code> (or <code>xferlog_std_format=NO</code>)</td></tr>
+      <tr><td>ProFTPD</td><td><code>/var/log/proftpd/xferlog</code></td><td>on by default</td></tr>
+      <tr><td>Pure-FTPd</td><td><code>/var/log/pureftpd.log</code></td><td><code>AltLog xferlog:/var/log/pureftpd.log</code></td></tr>
+    </tbody>
+  </table></div>
+  <p>Failed logins only appear in <code>vsftpd.log</code>, so turn on both vsftpd logs if you can. Times are the server's local time as written in the log.</p>
+
+  <h3><span class="num">7</span>If something looks wrong</h3>
+  <div class="scroll"><table>
+    <thead><tr><th>What you see</th><th>Why, and what to do</th></tr></thead>
+    <tbody>
+      <tr><td>"No FTP entries found"</td><td>The lines aren't in xferlog or vsftpd format. Check the settings in step 6, then drop the file again.</td></tr>
+      <tr><td><code>cannot read /var/log/xferlog yet</code></td><td>The <code>ftpstream</code> user can't read it. Check <code>ls -l /var/log/xferlog</code>: the group should be <code>adm</code>, or give the user that file's group.</td></tr>
+      <tr><td>The page loads but stays on the sample</td><td>It was opened as a file, not through <code>ftpstream.py</code>. Open the <code>http://</code> address instead.</td></tr>
+      <tr><td>Live tab has no <i>Uploading now</i></td><td><code>ftpstream.py</code> was started without <code>--watch</code>.</td></tr>
+      <tr><td>The browser can't connect to the public IP</td><td>Check the firewall in step 3c, and the cloud provider's firewall. <code>--host</code> must be <code>0.0.0.0</code>, and the address must start with <code>https://</code> when using a certificate.</td></tr>
+      <tr><td><code>cannot load the certificate or key</code></td><td>The <code>ftpstream</code> user can't read them. Check the <code>chown</code> and <code>chmod</code> in step 3a.</td></tr>
+      <tr><td><i>Reconnecting…</i> in the bar</td><td>The connection to <code>ftpstream.py</code> dropped. The page catches up on what it missed when it reconnects.</td></tr>
+    </tbody>
+  </table></div>
+  </div>
 </section>
 
 <section class="band sp" id="splunkSec" style="padding-top:22px">
@@ -1036,8 +1139,8 @@ document.addEventListener('click',e=>{const m=$('#filesMenu');if(m.open&&!m.cont
 document.addEventListener('keydown',e=>{if(e.key==='Escape')$('#filesMenu').open=false});
 {const bar=$('.bar');let c=false;addEventListener('scroll',()=>{const n=scrollY>140;if(n!==c){c=n;bar.classList.toggle('compact',n);if(n)$('#filesMenu').open=false}},{passive:true})}
 // pages: #live shows what is happening now; anything else is the overview
-function setView(){const v=location.hash==='#live'?'live':location.hash==='#splunk'?'splunk':'overview';document.body.dataset.view=v;document.querySelectorAll('.tabs a').forEach(a=>a.setAttribute('aria-current',a.dataset.v===v?'page':'false'));document.title=(v==='live'?'Live · ':v==='splunk'?'Splunk setup · ':'')+'FTP Traffic Charts'}
-addEventListener('hashchange',()=>{setView();if(['#live','#overview','#splunk'].includes(location.hash))scrollTo({top:0,behavior:'instant'})});setView();
+function setView(){const v={'#live':'live','#splunk':'splunk','#setup':'setup'}[location.hash]||'overview';document.body.dataset.view=v;document.querySelectorAll('.tabs a').forEach(a=>a.setAttribute('aria-current',a.dataset.v===v?'page':'false'));document.title=({live:'Live · ',splunk:'Splunk setup · ',setup:'Set up · '}[v]||'')+'FTP Traffic Charts'}
+addEventListener('hashchange',()=>{setView();if(['#live','#overview','#splunk','#setup'].includes(location.hash))scrollTo({top:0,behavior:'instant'})});setView();
 setInterval(()=>{if(document.body.dataset.view==='live'&&(S.live||S.sample))render()},30000);
 // Splunk app: settings fill the files; the download is a tar.gz built here from the files on the page
 {const keys=['TZ','WATCH','EMAIL'];

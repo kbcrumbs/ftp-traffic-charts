@@ -27,8 +27,14 @@ upload counts as unfinished while its name starts with a dot (.report.csv),
 and as done once it is renamed:
 
     sudo -u ftpstream python3 ftpstream.py --watch /srv/ftp/inbound
+
+To open it over the internet, by the server's public address, use HTTPS so the
+password and the page are encrypted (see the Set up tab for making a certificate):
+
+    sudo -u ftpstream FTPSTREAM_AUTH='admin:some-password' python3 ftpstream.py \
+        --host 0.0.0.0 --tls-cert /etc/ftpstream/cert.pem --tls-key /etc/ftpstream/key.pem
 """
-import argparse, base64, collections, hmac, glob, gzip, json, os, re, threading, time, uuid
+import argparse, base64, collections, hmac, glob, gzip, json, os, re, ssl, threading, time, uuid
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
@@ -200,6 +206,7 @@ def make_handler(followers, page, auth):
 
     class H(BaseHTTPRequestHandler):
         protocol_version = 'HTTP/1.1'
+        timeout = 60                          # drop connections that never send a request
 
         def log_message(self, *a):
             pass
@@ -210,6 +217,7 @@ def make_handler(followers, page, auth):
             got = self.headers.get('Authorization', '')
             if hmac.compare_digest(got.encode(), want.encode()):
                 return True
+            time.sleep(1)                     # slows down password guessing
             body = b'Sign in to see the FTP traffic charts.\n'
             self.send_response(401)
             self.send_header('WWW-Authenticate', 'Basic realm="FTP traffic", charset="UTF-8"')
@@ -313,7 +321,14 @@ def make_handler(followers, page, auth):
     return H
 
 
+class QuietServer(ThreadingHTTPServer):
+    def handle_error(self, request, client_address):
+        pass                                  # failed handshakes, scanners, dropped connections: not worth a traceback
+
+
 def main():
+    import sys
+    sys.stdout.reconfigure(line_buffering=True)   # so systemd's journal gets each message straight away
     here = os.path.dirname(os.path.abspath(__file__))
     ap = argparse.ArgumentParser(description='Live FTP traffic charts from xferlog / vsftpd.log')
     ap.add_argument('logs', nargs='*', help='log files to follow (default: the usual locations that exist)')
@@ -329,7 +344,11 @@ def main():
     ap.add_argument('--watch-recursive', action='store_true', help='also look in the folders under each --watch folder')
     ap.add_argument('--stall', type=int, default=300, metavar='SECONDS',
                     help='mark an unfinished upload as stalled when it has not grown for this long (default 300)')
+    ap.add_argument('--tls-cert', metavar='PEM', help='serve HTTPS with this certificate (use with --tls-key)')
+    ap.add_argument('--tls-key', metavar='PEM', help='private key for --tls-cert')
     a = ap.parse_args()
+    if bool(a.tls_cert) != bool(a.tls_key):
+        ap.error('--tls-cert and --tls-key go together')
     if a.auth and ':' not in a.auth:
         ap.error('--auth / FTPSTREAM_AUTH must look like user:password')
     logs = a.logs or [p for p in DEFAULT_LOGS if os.path.exists(p)]
@@ -349,18 +368,32 @@ def main():
         global incoming
         incoming = {'on': True, 'dirs': dirs, 'files': []}
         threading.Thread(target=watch_loop, args=(Watcher(dirs, a.watch_recursive, a.stall),), daemon=True).start()
-    srv = ThreadingHTTPServer((a.host, a.port), make_handler(followers, a.page, a.auth))
+    srv = QuietServer((a.host, a.port), make_handler(followers, a.page, a.auth))
     srv.daemon_threads = True
+    scheme = 'http'
+    if a.tls_cert:
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        try:
+            ctx.load_cert_chain(a.tls_cert, a.tls_key)
+        except (OSError, ssl.SSLError) as e:
+            ap.error(f'cannot load the certificate or key: {e}')
+        # the handshake runs in each connection's own thread, so a slow client can't hold up the others
+        srv.socket = ctx.wrap_socket(srv.socket, server_side=True, do_handshake_on_connect=False)
+        scheme = 'https'
     print(f'Following {", ".join(logs)}')
     if dirs:
         print(f'Watching {", ".join(dirs)} for unfinished uploads (names starting with a dot)')
     if a.host in ('127.0.0.1', 'localhost', '::1'):
-        print(f'Open http://localhost:{a.port} (through: ssh -L {a.port}:localhost:{a.port} you@this-server)')
+        print(f'Open {scheme}://localhost:{a.port} (through: ssh -L {a.port}:localhost:{a.port} you@this-server)')
     else:
-        print(f'Open http://<this-server>:{a.port}' + (' and sign in' if a.auth else ''))
+        print(f'Open {scheme}://<this-server>:{a.port}' + (' and sign in' if a.auth else ''))
         if not a.auth:
             print('warning: no password set, so anyone who can reach this port sees account names, '
                   'IP addresses and file names. Set FTPSTREAM_AUTH=user:password.')
+        if scheme == 'http':
+            print('warning: plain HTTP, so the password and the page cross the network unencrypted. '
+                  'Fine on a trusted LAN; over the internet use --tls-cert and --tls-key.')
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
