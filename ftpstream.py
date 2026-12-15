@@ -11,12 +11,17 @@ then from your own machine:
     ssh -L 8470:localhost:8470 you@ftp-server
     open http://localhost:8470
 
-It only reads the logs and listens on 127.0.0.1. Put the page next to this
+or, to open it straight from other machines on the network, with a password:
+
+    sudo FTPSTREAM_AUTH='admin:some-password' python3 ftpstream.py --host 0.0.0.0
+    open http://ftp-server:8470
+
+It only reads the logs and listens on 127.0.0.1 unless told otherwise. Put the page next to this
 script as index.html (or pass --page). Rotated files (xferlog.1, xferlog.2.gz,
 ...) are loaded as history; the current files are followed for new lines, and
 log rotation is handled.
 """
-import argparse, collections, glob, gzip, json, os, re, threading, time, uuid
+import argparse, base64, collections, hmac, glob, gzip, json, os, re, threading, time, uuid
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
@@ -120,12 +125,29 @@ def tail_loop(followers):
         time.sleep(POLL)
 
 
-def make_handler(followers, page):
+def make_handler(followers, page, auth):
+    want = ('Basic ' + base64.b64encode(auth.encode()).decode()) if auth else None
+
     class H(BaseHTTPRequestHandler):
         protocol_version = 'HTTP/1.1'
 
         def log_message(self, *a):
             pass
+
+        def authorized(self):
+            if not want:
+                return True
+            got = self.headers.get('Authorization', '')
+            if hmac.compare_digest(got.encode(), want.encode()):
+                return True
+            body = b'Sign in to see the FTP traffic charts.\n'
+            self.send_response(401)
+            self.send_header('WWW-Authenticate', 'Basic realm="FTP traffic", charset="UTF-8"')
+            self.send_header('Content-Type', 'text/plain')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return False
 
         def send(self, code, ctype, body):
             self.send_response(code)
@@ -136,6 +158,8 @@ def make_handler(followers, page):
             self.wfile.write(body)
 
         def do_GET(self):
+            if not self.authorized():
+                return
             u = urlparse(self.path)
             if u.path in ('/', '/index.html'):
                 try:
@@ -211,9 +235,14 @@ def main():
     ap = argparse.ArgumentParser(description='Live FTP traffic charts from xferlog / vsftpd.log')
     ap.add_argument('logs', nargs='*', help='log files to follow (default: the usual locations that exist)')
     ap.add_argument('--port', type=int, default=8470)
-    ap.add_argument('--host', default='127.0.0.1', help='address to listen on (default 127.0.0.1)')
+    ap.add_argument('--host', default='127.0.0.1',
+                    help='address to listen on (default 127.0.0.1; 0.0.0.0 for every network interface)')
+    ap.add_argument('--auth', default=os.environ.get('FTPSTREAM_AUTH', ''), metavar='USER:PASSWORD',
+                    help='require this sign-in (better: set FTPSTREAM_AUTH, which other users cannot see in ps)')
     ap.add_argument('--page', default=os.path.join(here, 'index.html'))
     a = ap.parse_args()
+    if a.auth and ':' not in a.auth:
+        ap.error('--auth / FTPSTREAM_AUTH must look like user:password')
     logs = a.logs or [p for p in DEFAULT_LOGS if os.path.exists(p)]
     if not logs:
         ap.error('no logs found in the usual places; pass their paths')
@@ -223,10 +252,16 @@ def main():
         if fo.fh is None:
             print(f'warning: cannot read {fo.path} yet (will keep trying)')
     threading.Thread(target=tail_loop, args=(followers,), daemon=True).start()
-    srv = ThreadingHTTPServer((a.host, a.port), make_handler(followers, a.page))
+    srv = ThreadingHTTPServer((a.host, a.port), make_handler(followers, a.page, a.auth))
     srv.daemon_threads = True
     print(f'Following {", ".join(logs)}')
-    print(f'Open http://localhost:{a.port} (through: ssh -L {a.port}:localhost:{a.port} you@this-server)')
+    if a.host in ('127.0.0.1', 'localhost', '::1'):
+        print(f'Open http://localhost:{a.port} (through: ssh -L {a.port}:localhost:{a.port} you@this-server)')
+    else:
+        print(f'Open http://<this-server>:{a.port}' + (' and sign in' if a.auth else ''))
+        if not a.auth:
+            print('warning: no password set, so anyone who can reach this port sees account names, '
+                  'IP addresses and file names. Set FTPSTREAM_AUTH=user:password.')
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

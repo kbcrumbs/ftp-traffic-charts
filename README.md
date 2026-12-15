@@ -17,14 +17,25 @@ sudo python3 ftpstream.py                                 # finds logs in the us
 sudo python3 ftpstream.py /var/log/xferlog /var/log/vsftpd.log   # or name them
 ```
 
-It only reads the logs and listens on `127.0.0.1:8470`, so reach it through an SSH tunnel from your own machine:
+It only reads the logs. By default it listens on `127.0.0.1:8470` only, so you reach it through an SSH tunnel from your own machine:
 
 ```sh
 ssh -L 8470:localhost:8470 you@ftp-server
 # then open http://localhost:8470
 ```
 
-Options: `--port 8470`, `--host 127.0.0.1`, `--page path/to/index.html`.
+### On a headless server, opened from other machines
+
+Listen on the network and set a sign-in, so the page isn't open to anyone who can reach the port:
+
+```sh
+sudo FTPSTREAM_AUTH='admin:pick-a-password' python3 ftpstream.py --host 0.0.0.0
+# then open http://<server-ip>:8470 from any machine and sign in
+```
+
+If a firewall is running, open the port too, for example `sudo ufw allow 8470/tcp`. The sign-in is HTTP Basic auth over plain HTTP, which is fine on a trusted LAN. For anything reachable from the internet, put it behind a reverse proxy with HTTPS (nginx, Caddy) or keep using the SSH tunnel.
+
+Options: `--port 8470`, `--host 127.0.0.1` (`0.0.0.0` for every interface), `--auth user:password` (or the `FTPSTREAM_AUTH` variable, which other users can't see in `ps`), `--page path/to/index.html`.
 
 Log rotation (rename or copytruncate) is handled, and a browser that loses its connection catches up on what it missed when it reconnects.
 
@@ -37,7 +48,8 @@ Description=FTP traffic charts (live)
 After=network.target
 
 [Service]
-ExecStart=/usr/bin/python3 /opt/ftp-traffic-charts/ftpstream.py
+ExecStart=/usr/bin/python3 /opt/ftp-traffic-charts/ftpstream.py --host 0.0.0.0
+EnvironmentFile=/etc/ftpstream.env
 Restart=on-failure
 
 [Install]
@@ -45,6 +57,8 @@ WantedBy=multi-user.target
 ```
 
 ```sh
+echo "FTPSTREAM_AUTH=admin:pick-a-password" | sudo tee /etc/ftpstream.env
+sudo chmod 600 /etc/ftpstream.env
 sudo systemctl enable --now ftpstream
 ```
 
@@ -63,4 +77,4 @@ A file counts as **received** when xferlog records a completed incoming transfer
 
 ## Privacy
 
-The page shows FTP account names, client IP addresses and file names. Don't expose `ftpstream.py` to the internet without putting authentication in front of it.
+The page shows FTP account names, client IP addresses and file names. Don't open `ftpstream.py` to the network without setting `FTPSTREAM_AUTH`, and don't expose it to the internet without HTTPS in front of it.
