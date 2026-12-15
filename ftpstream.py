@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """ftpstream: serve the FTP Traffic Charts page with live log updates.
 
-Run it on the FTP server (Python 3.7+, standard library only):
+Run it on the FTP server (Python 3.7+, standard library only), as a user that
+can read the logs (the adm group, usually); it does not need root:
 
-    sudo python3 ftpstream.py                       # default log locations
-    sudo python3 ftpstream.py /var/log/xferlog /var/log/vsftpd.log
+    sudo -u ftpstream python3 ftpstream.py                       # default log locations
+    sudo -u ftpstream python3 ftpstream.py /var/log/xferlog /var/log/vsftpd.log
 
 then from your own machine:
 
@@ -13,13 +14,19 @@ then from your own machine:
 
 or, to open it straight from other machines on the network, with a password:
 
-    sudo FTPSTREAM_AUTH='admin:some-password' python3 ftpstream.py --host 0.0.0.0
+    sudo -u ftpstream FTPSTREAM_AUTH='admin:some-password' python3 ftpstream.py --host 0.0.0.0
     open http://ftp-server:8470
 
 It only reads the logs and listens on 127.0.0.1 unless told otherwise. Put the page next to this
 script as index.html (or pass --page). Rotated files (xferlog.1, xferlog.2.gz,
 ...) are loaded as history; the current files are followed for new lines, and
 log rotation is handled.
+
+To also show uploads still in progress, name the folder they arrive in. An
+upload counts as unfinished while its name starts with a dot (.report.csv),
+and as done once it is renamed:
+
+    sudo -u ftpstream python3 ftpstream.py --watch /srv/ftp/inbound
 """
 import argparse, base64, collections, hmac, glob, gzip, json, os, re, threading, time, uuid
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
@@ -30,10 +37,14 @@ DEFAULT_LOGS = ['/var/log/xferlog', '/var/log/vsftpd.log',
 RING = 50000          # recent lines kept for reconnecting browsers
 POLL = 0.5            # seconds between checks of the log files
 BOOT = uuid.uuid4().hex[:8]
+SCAN = 1.0            # seconds between scans of the --watch folders
+IGNORE = {'.ftpquota', '.htaccess', '.message', '.DS_Store', '.listing'}
 
 lock = threading.Condition()
 ring = collections.deque(maxlen=RING)   # (seq, name, line)
 seq = 0
+incoming = {'on': False, 'files': []}    # latest scan of the --watch folders
+inc_ver = 0
 
 
 class Follower:
@@ -125,6 +136,65 @@ def tail_loop(followers):
         time.sleep(POLL)
 
 
+class Watcher:
+    """Lists the unfinished uploads (names starting with a dot) in some folders."""
+    def __init__(self, dirs, recursive, stall):
+        self.dirs, self.recursive, self.stall = dirs, recursive, stall
+        self.seen = {}                        # path -> {'first': t, 'samples': deque[(t, size)]}
+
+    def _walk(self, d):
+        try:
+            with os.scandir(d) as it:
+                for e in it:
+                    try:
+                        if e.is_file(follow_symlinks=False):
+                            if e.name.startswith('.') and e.name not in IGNORE:
+                                yield e.path, e.stat(follow_symlinks=False)
+                        elif self.recursive and e.is_dir(follow_symlinks=False) and not e.name.startswith('.'):
+                            yield from self._walk(e.path)
+                    except OSError:
+                        continue
+        except OSError:
+            return
+
+    def scan(self):
+        now, files, alive = time.time(), [], set()
+        for d in self.dirs:
+            for path, st in self._walk(d):
+                alive.add(path)
+                s = self.seen.get(path)
+                if s is None:
+                    s = self.seen[path] = {'first': now, 'samples': collections.deque()}
+                smp = s['samples']
+                smp.append((now, st.st_size))
+                while len(smp) > 2 and now - smp[0][0] > 8:
+                    smp.popleft()
+                t0, z0 = smp[0]
+                rate = (st.st_size - z0) / (now - t0) if now - t0 > 0.5 else 0
+                rel = os.path.relpath(path, d)
+                files.append({'dir': d, 'path': rel, 'size': st.st_size, 'rate': max(0, round(rate)),
+                              'age': round(now - s['first']), 'idle': round(max(0, now - st.st_mtime)),
+                              'stalled': now - st.st_mtime > self.stall})
+        for gone in set(self.seen) - alive:
+            del self.seen[gone]
+        files.sort(key=lambda f: -f['age'])
+        return files[:200]
+
+
+def watch_loop(watcher):
+    global incoming, inc_ver
+    last = None
+    while True:
+        files = watcher.scan()
+        if files or last:                     # sizes move while anything is arriving; one more when it empties
+            with lock:
+                incoming = {'on': True, 'dirs': watcher.dirs, 'files': files}
+                inc_ver += 1
+                lock.notify_all()
+        last = files
+        time.sleep(SCAN)
+
+
 def make_handler(followers, page, auth):
     want = ('Basic ' + base64.b64encode(auth.encode()).decode()) if auth else None
 
@@ -169,6 +239,10 @@ def make_handler(followers, page, auth):
                     return self.send(404, 'text/plain', f'Put the page at {page} (or pass --page).\n'.encode())
             if u.path == '/history':
                 return self.history()
+            if u.path == '/incoming':
+                with lock:
+                    body = json.dumps(incoming).encode()
+                return self.send(200, 'application/json', body)
             if u.path == '/events':
                 return self.events(parse_qs(u.query).get('since', [''])[0])
             self.send(404, 'text/plain', b'not found\n')
@@ -210,23 +284,32 @@ def make_handler(followers, page, auth):
                     self.wfile.write(b'event: reset\ndata: {}\n\n')
                     self.wfile.flush()
                     return
-                self.wfile.write(b'retry: 3000\n\n')
+                with lock:
+                    inc, iv = incoming, inc_ver
+                self.wfile.write(b'retry: 3000\n\n' + self.inc_event(inc))
                 self.wfile.flush()
                 while True:
                     with lock:
-                        if seq == last:
+                        if seq == last and inc_ver == iv:
                             lock.wait(15)
                         out = [r for r in ring if r[0] > last]
+                        inc = incoming if inc_ver != iv else None
+                        iv = inc_ver
+                    if inc is not None:          # no id: line, so a reconnect still resumes the log by its own id
+                        self.wfile.write(self.inc_event(inc))
                     if out:
                         chunk = ''.join(f'id: {BOOT}:{s}\ndata: {json.dumps({"f": f, "l": l})}\n\n'
                                         for s, f, l in out)
                         last = out[-1][0]
                         self.wfile.write(chunk.encode())
-                    else:
+                    elif inc is None:
                         self.wfile.write(b': keepalive\n\n')
                     self.wfile.flush()
             except (BrokenPipeError, ConnectionResetError, OSError):
                 pass
+        @staticmethod
+        def inc_event(inc):
+            return f'event: incoming\ndata: {json.dumps(inc)}\n\n'.encode()
     return H
 
 
@@ -240,6 +323,12 @@ def main():
     ap.add_argument('--auth', default=os.environ.get('FTPSTREAM_AUTH', ''), metavar='USER:PASSWORD',
                     help='require this sign-in (better: set FTPSTREAM_AUTH, which other users cannot see in ps)')
     ap.add_argument('--page', default=os.path.join(here, 'index.html'))
+    ap.add_argument('--watch', action='append', default=[], metavar='DIR',
+                    help='folder uploads arrive in; files there whose names start with a dot are shown as '
+                         'uploads in progress (repeat for more folders)')
+    ap.add_argument('--watch-recursive', action='store_true', help='also look in the folders under each --watch folder')
+    ap.add_argument('--stall', type=int, default=300, metavar='SECONDS',
+                    help='mark an unfinished upload as stalled when it has not grown for this long (default 300)')
     a = ap.parse_args()
     if a.auth and ':' not in a.auth:
         ap.error('--auth / FTPSTREAM_AUTH must look like user:password')
@@ -252,9 +341,19 @@ def main():
         if fo.fh is None:
             print(f'warning: cannot read {fo.path} yet (will keep trying)')
     threading.Thread(target=tail_loop, args=(followers,), daemon=True).start()
+    dirs = [os.path.abspath(d) for d in a.watch]
+    for d in dirs:
+        if not os.path.isdir(d):
+            print(f'warning: cannot see the folder {d} yet (will keep trying)')
+    if dirs:
+        global incoming
+        incoming = {'on': True, 'dirs': dirs, 'files': []}
+        threading.Thread(target=watch_loop, args=(Watcher(dirs, a.watch_recursive, a.stall),), daemon=True).start()
     srv = ThreadingHTTPServer((a.host, a.port), make_handler(followers, a.page, a.auth))
     srv.daemon_threads = True
     print(f'Following {", ".join(logs)}')
+    if dirs:
+        print(f'Watching {", ".join(dirs)} for unfinished uploads (names starting with a dot)')
     if a.host in ('127.0.0.1', 'localhost', '::1'):
         print(f'Open http://localhost:{a.port} (through: ssh -L {a.port}:localhost:{a.port} you@this-server)')
     else:

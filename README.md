@@ -7,14 +7,24 @@ It works in two ways:
 - **Offline:** open `index.html` in a browser and drop your log files onto it. Nothing is uploaded; everything stays in the browser.
 - **Live:** run `ftpstream.py` on the FTP server. It serves the page, loads the logs already on disk, and adds each new transfer within about a second.
 
+The page has three tabs:
+
+- **Overview** (`#overview`): files per hour, day and week, time of day, a weekday-by-hour heatmap, quiet spells (stretches with no files for over 1, 2, 3, 6, 12 or 24 hours), accounts and failures, for the range you pick.
+- **Live** (`#live`): files today and in the last hour, time since the last file, uploads still arriving, and the newest files received.
+- **Splunk** (`#splunk`): how to get the same views in Splunk, with a ready-made Splunk app to download. The app's files are also in [`splunk/ftp_traffic`](splunk/ftp_traffic).
+
 ## Live view
 
 Requires Python 3.7+ and nothing else.
 
+It doesn't need root. Give it its own user that can read the logs (on most systems the `adm` group can) and list the upload folder if you use `--watch`:
+
 ```sh
+sudo useradd --system --no-create-home --groups adm ftpstream
+
 # on the FTP server, in this folder
-sudo python3 ftpstream.py                                 # finds logs in the usual places
-sudo python3 ftpstream.py /var/log/xferlog /var/log/vsftpd.log   # or name them
+sudo -u ftpstream python3 ftpstream.py                                 # finds logs in the usual places
+sudo -u ftpstream python3 ftpstream.py /var/log/xferlog /var/log/vsftpd.log   # or name them
 ```
 
 It only reads the logs. By default it listens on `127.0.0.1:8470` only, so you reach it through an SSH tunnel from your own machine:
@@ -29,13 +39,24 @@ ssh -L 8470:localhost:8470 you@ftp-server
 Listen on the network and set a sign-in, so the page isn't open to anyone who can reach the port:
 
 ```sh
-sudo FTPSTREAM_AUTH='admin:pick-a-password' python3 ftpstream.py --host 0.0.0.0
+sudo -u ftpstream FTPSTREAM_AUTH='admin:pick-a-password' python3 ftpstream.py --host 0.0.0.0
 # then open http://<server-ip>:8470 from any machine and sign in
 ```
 
 If a firewall is running, open the port too, for example `sudo ufw allow 8470/tcp`. The sign-in is HTTP Basic auth over plain HTTP, which is fine on a trusted LAN. For anything reachable from the internet, put it behind a reverse proxy with HTTPS (nginx, Caddy) or keep using the SSH tunnel.
 
 Options: `--port 8470`, `--host 127.0.0.1` (`0.0.0.0` for every interface), `--auth user:password` (or the `FTPSTREAM_AUTH` variable, which other users can't see in `ps`), `--page path/to/index.html`.
+
+### Uploads in progress
+
+The logs only record an upload once it has finished. If your uploads arrive in a known folder under a temporary name that starts with a dot (`.report.csv`) and are renamed when done, name that folder and the page also shows what is uploading right now: file, size so far, speed, and uploads that have stopped growing.
+
+```sh
+sudo -u ftpstream python3 ftpstream.py --watch /srv/ftp/inbound                     # repeat --watch for more folders
+sudo -u ftpstream python3 ftpstream.py --watch /srv/ftp --watch-recursive --stall 600  # include subfolders; stalled after 10 min (default 5)
+```
+
+Files such as `.ftpquota` and `.htaccess` are ignored. It only lists the folder about once a second and reads each file's size and time; it never opens the files, so it can't get in the way of an upload. The `ftpstream` user needs permission to list the folder.
 
 Log rotation (rename or copytruncate) is handled, and a browser that loses its connection catches up on what it missed when it reconnects.
 
@@ -49,6 +70,9 @@ After=network.target
 
 [Service]
 ExecStart=/usr/bin/python3 /opt/ftp-traffic-charts/ftpstream.py --host 0.0.0.0
+User=ftpstream
+Group=ftpstream
+SupplementaryGroups=adm
 EnvironmentFile=/etc/ftpstream.env
 Restart=on-failure
 
@@ -58,7 +82,7 @@ WantedBy=multi-user.target
 
 ```sh
 echo "FTPSTREAM_AUTH=admin:pick-a-password" | sudo tee /etc/ftpstream.env
-sudo chmod 600 /etc/ftpstream.env
+sudo chmod 600 /etc/ftpstream.env    # systemd reads it before switching to the ftpstream user
 sudo systemctl enable --now ftpstream
 ```
 

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>FTP Traffic Charts</title>
-<meta name="claude:search" content="A log viewer that charts FTP files received per hour, per day and per week from xferlog and vsftpd log files, live from the server or dropped into the page. It shows column charts, an hour-by-weekday heatmap, busiest times, failed uploads and logins, file sizes with large files over 1 GB, and a table of accounts. Works like a small server traffic dashboard.">
+<meta name="claude:search" content="A log viewer that charts FTP files received per hour, per day and per week from xferlog and vsftpd log files, live from the server or dropped into the page. It shows column charts, an hour-by-weekday heatmap, busiest times, failed uploads and logins, file sizes with large files over 1 GB, quiet spells, uploads in progress, a table of accounts, and a guide and app for doing the same in Splunk. Works like a small server traffic dashboard.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Spectral:wght@500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
@@ -52,7 +52,7 @@ button:focus-visible,.filebtn:focus-within,svg:focus-visible,.hm i:focus-visible
 .filters>div{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .flab{font-size:13px;color:var(--mut);margin-right:6px}
 .sample{font-size:13px;color:var(--mut)}
-.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(8.5em,1fr));gap:0;border-top:1px solid var(--line);border-bottom:1px solid var(--line);margin-top:22px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(8em,1fr));gap:0;border-top:1px solid var(--line);border-bottom:1px solid var(--line);margin-top:22px}
 .tile{padding:14px 16px 14px 0}
 .tile+.tile{padding-left:16px;border-left:1px solid var(--line)}
 .tile span{display:block;font-size:13px;color:var(--mut)}
@@ -89,39 +89,131 @@ summary{cursor:pointer;font-weight:500;min-height:32px}
 code,pre{font:13px ui-monospace,Menlo,monospace}
 pre{overflow-x:auto;background:var(--panel);padding:12px;border-radius:8px}
 .empty{color:var(--mut);font-size:14px;padding:14px 0}
+#qsum tbody tr{cursor:pointer}#qsum tbody tr:hover td{background:var(--panel)}#qsum tr.on td{font-weight:600}#qsum tr.on td:first-child{box-shadow:inset 3px 0 var(--acc);padding-left:8px}
+.gapbar{display:inline-block;height:8px;border-radius:4px;background:var(--acc);vertical-align:middle;margin-right:8px;min-width:3px}
+@keyframes arrive{from{background:color-mix(in oklab,var(--acc) 22%,transparent)}to{background:transparent}}
+#latest tr.new td{animation:arrive 4s ease-out}
+#latest td.ago{color:var(--mut)}
+#upSec[hidden]{display:none}
+.st{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.st i{width:8px;height:8px;border-radius:50%;background:var(--good);flex:none}
+.st.stall{color:var(--bad);font-weight:600}.st.stall i{background:var(--bad)}
+@media(prefers-reduced-motion:no-preference){.st:not(.stall) i{animation:pulse 1.2s ease-in-out infinite}}
+.bar{position:sticky;top:0;z-index:10;background:color-mix(in oklab,var(--bg) 88%,transparent);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+.bar .in{max-width:1340px;margin:0 auto;padding:8px max(5vw,16px);display:flex;align-items:center;gap:10px 22px}
+.bar .r1{padding-top:9px;padding-bottom:0;gap:10px 16px;justify-content:space-between}
+.bar .in>.segs{display:flex;align-items:center;gap:6px;flex:0 1 auto;overflow-x:auto;scrollbar-width:none}.bar .segs::-webkit-scrollbar{display:none}.bar .segs .flab:not(:first-child){margin-left:14px}
+.bar .r2{padding-top:4px;padding-bottom:6px;gap:8px 18px}
+.bar nav#nav{border-left:1px solid var(--line);padding-left:12px}
+.foot{border-top:1px solid var(--line);margin-top:24px;padding-bottom:56px}
+.ftitle{font:600 clamp(22px,2.4vw,30px)/1.15 Spectral,Georgia,serif;letter-spacing:-.01em;margin:0 0 6px}
+.badge{flex:none;font-size:12px;font-weight:500;color:var(--mut);border:1px solid var(--axis);border-radius:99px;padding:3px 10px;white-space:nowrap;cursor:help}
+.bar .live{margin:0;flex:none;white-space:nowrap;max-width:28ch;overflow:hidden;text-overflow:ellipsis}
+.acts{display:flex;align-items:center;gap:8px;flex:none}
+.acts button,.acts .filebtn{min-height:36px;font-size:14px;padding:0 13px}
+.files{position:relative;border:0;padding:0}
+.files summary{list-style:none;display:inline-flex;align-items:center;min-height:36px;padding:0 13px;border:1px solid var(--axis);border-radius:8px;font-size:14px;cursor:pointer;white-space:nowrap}
+.files summary::-webkit-details-marker{display:none}
+.files summary::after{content:'';border:4px solid transparent;border-top-color:currentColor;margin:4px 0 0 8px}
+.files[open] summary{border-color:var(--acc)}
+.files .pop{position:absolute;right:0;top:calc(100% + 8px);width:min(380px,90vw);background:var(--bg);border:1px solid var(--axis);border-radius:10px;padding:14px;box-shadow:0 10px 30px rgb(0 0 0/.15);z-index:20}
+.files .pop p{margin:0;font-size:14px;color:var(--mut)}.files .pop strong{color:var(--ink)}
+.dropov{position:fixed;inset:0;z-index:50;display:grid;place-items:center;pointer-events:none;opacity:0;transition:opacity .15s;background:color-mix(in oklab,var(--bg) 70%,transparent)}
+.dropov div{border:2px dashed var(--acc);border-radius:14px;padding:40px 56px;background:var(--panel);font-weight:600;font-size:18px}
+.dropov.on{opacity:1}
+.bar .r2::-webkit-scrollbar{display:none}
+.bar .in>div{display:flex;align-items:center;gap:6px;flex:none}
+.bar .seg{flex-wrap:nowrap;flex:none}.bar .seg button{flex:none}.acts>*{flex:none;white-space:nowrap}
+.bar .seg button{min-height:32px;padding:0 11px;font-size:13.5px;white-space:nowrap}
+.bar .flab{margin-right:2px}
+.brand{flex:none;font:600 18px/1 Spectral,Georgia,serif;letter-spacing:-.01em;white-space:nowrap;color:var(--ink);text-decoration:none}
+.bar nav{display:flex;gap:4px;font-size:14px;white-space:nowrap;flex:none}
+.bar nav a{color:var(--mut);text-decoration:none;padding:6px 8px;border-radius:6px}
+.bar nav a:hover{color:var(--ink);background:var(--panel)}
+.bar nav a[aria-current=true]{color:var(--ink);font-weight:500}
+.bar nav a[hidden]{display:none}
+html{scroll-behavior:smooth}section,footer{scroll-margin-top:110px}
+@media(max-width:1400px){.bar .flab{display:none}.bar .in{gap:10px 16px}}
+@media(max-width:1360px){.badge{display:none}}
+@media(max-width:1100px){.bar .in>.segs{-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent)}}
+@media(max-width:860px){.bar nav#nav{display:none}}
+@media(max-width:700px){.bar .r1{flex-wrap:wrap;gap:8px}.acts{order:-1;width:100%}.acts .files{margin-right:auto}.badge{order:-1}.bar .live{max-width:100%}.bar.compact .acts{display:none}section,footer{scroll-margin-top:120px}}
+@media(max-width:600px){.bar .segs{-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent)}}
+body:not([data-view=overview]) .ov,body:not([data-view=live]) .lv,body:not([data-view=splunk]) .sp,body[data-view=splunk] .acts{display:none!important}
+body[data-view=splunk] .bar .r1{display:none}
+.guide{max-width:880px}
+.gt{font:600 clamp(26px,3vw,36px)/1.1 Spectral,Georgia,serif;letter-spacing:-.015em;margin:0 0 10px}
+.guide h3{font-size:18px;margin:36px 0 8px;display:flex;align-items:center;gap:10px}
+.guide .num{display:inline-grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--acc);color:#fff;font-size:14px;flex:none}
+.guide p{margin:8px 0;max-width:72ch}
+.guide p code,.guide td code{background:var(--panel);padding:1px 5px;border-radius:4px;font-size:13px}
+.warn{border-left:3px solid var(--bad);background:var(--panel);padding:10px 14px;border-radius:0 8px 8px 0;font-size:14px}
+.cfg{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin:12px 0 0}
+.cfg label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--mut)}
+.cfg input{font:14px ui-monospace,Menlo,monospace;color:var(--ink);background:var(--bg);border:1px solid var(--axis);border-radius:8px;min-height:40px;padding:0 10px}
+.cfg input:focus{outline:2px solid var(--acc);outline-offset:1px;border-color:var(--acc)}
+.code{margin:10px 0 14px;border:1px solid var(--line);border-radius:9px;overflow:hidden}
+.ch{display:flex;justify-content:space-between;align-items:center;padding:4px 6px 4px 12px;background:var(--panel);border-bottom:1px solid var(--line);font:12px ui-monospace,Menlo,monospace;color:var(--mut)}
+.ch .cp{min-height:30px;font-size:13px;padding:0 12px}
+.code pre{margin:0;border-radius:0;max-height:460px;overflow:auto;background:var(--bg);line-height:1.5}
+.tabs{display:flex;gap:2px;flex:none;margin-right:6px}
+.tabs a{font-weight:600;font-size:15px;color:var(--mut);text-decoration:none;padding:7px 12px;border-radius:8px;white-space:nowrap;display:inline-flex;align-items:center;gap:7px}
+.tabs a:hover{color:var(--ink);background:var(--panel)}
+.tabs a[aria-current=page]{color:var(--ink);background:var(--panel);box-shadow:inset 0 -2px var(--acc)}
+.tabs .n{font-size:12px;font-weight:600;background:var(--acc);color:#fff;border-radius:99px;padding:1px 7px}
+
+.more{font-size:13px;color:var(--mut);margin:8px 0 0}
 @media(max-width:860px){.top,.two{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:600px){.tile+.tile{border-left:0;padding-left:0}.tile{border-bottom:1px solid var(--line)}.tiles{border-bottom:0}.fig{min-height:280px}.hm{font-size:10px;gap:1px}table{font-size:13px}th,td{padding:6px 6px 6px 0}.hide-s{display:none}}
 @media(prefers-reduced-motion:no-preference){.bar{transition:opacity .15s}}
 </style>
 </head>
 <body>
-<header class="band top">
-  <div>
-    <h1 id="title">FTP traffic</h1>
-    <p class="sub" id="lede">Reading logs…</p>
-  </div>
-  <div class="drop" id="drop">
-    <p class="live" id="live" hidden role="status"><span class="dot"></span><span id="liveTxt"></span></p>
-    <p id="dropMsg"><strong>Drop xferlog and your FTP log here.</strong> vsftpd, ProFTPD and Pure-FTPd xferlogs, vsftpd.log, and rotated .gz files. Everything stays in this browser.</p>
-    <div class="btns">
+<div class="bar" role="region" aria-label="Filters and files" id="top">
+  <div class="in r1">
+    <div class="segs ov"><span class="flab">Range</span><span class="seg" id="range"><button data-v="7">7 days</button><button data-v="30">30 days</button><button data-v="90">90 days</button><button data-v="all">All</button></span>
+      <span class="flab">Count</span><span class="seg" id="metric"></span></div>
+    <div class="acts">
+      <span class="badge" id="samplenote" title="Sample data: 60 days of a made-up server. Drop your own logs to replace it.">Sample data</span>
+      <p class="live" id="live" hidden role="status"><span class="dot"></span><span id="liveTxt"></span></p>
+      <details class="files" id="filesMenu"><summary id="filesSum">Files</summary>
+        <div class="pop"><p id="dropMsg"><strong>Drop xferlog and your FTP log anywhere on this page.</strong> vsftpd, ProFTPD and Pure-FTPd xferlogs, vsftpd.log, and rotated .gz files. Everything stays in this browser.</p><div class="chips" id="chips"></div></div>
+      </details>
       <label class="filebtn">Choose files<input type="file" id="pick" multiple></label>
       <button id="reset" type="button">Show sample</button>
     </div>
-    <div class="chips" id="chips"></div>
   </div>
-</header>
+  <div class="in r2">
+    <nav class="tabs" aria-label="Pages"><a href="#overview" data-v="overview">Overview</a><a href="#live" data-v="live" id="liveTab">Live</a><a href="#splunk" data-v="splunk">Splunk</a></nav>
+    <nav id="nav" class="ov" aria-label="Sections"><a href="#chartSec">Charts</a><a href="#quiet">Quiet spells</a><a href="#sizeSec">File sizes</a><a href="#accSec">Accounts</a><a href="#summary">Summary</a></nav>
+  </div>
+</div>
+<div class="dropov" id="drop" aria-hidden="true"><div>Drop xferlog and FTP logs to load them</div></div>
 
-<section class="band filters" style="padding-top:0;padding-bottom:0">
-  <div><span class="flab">Range</span><span class="seg" id="range"><button data-v="7">7 days</button><button data-v="30">30 days</button><button data-v="90">90 days</button><button data-v="all">All</button></span></div>
-  <div><span class="flab">Count</span><span class="seg" id="metric"></span></div>
-  <span class="sample" id="samplenote">Sample data: 60 days of a made-up server. Drop your own logs to replace it.</span>
-</section>
-
-<section class="band" style="padding-top:0">
+<section class="band ov" style="padding-top:4px">
   <div class="tiles" id="tiles"></div>
 </section>
 
-<section class="band card" style="padding-top:0">
+<section class="band lv" style="padding-top:18px" id="liveSec">
+  <div class="tiles" id="ltiles" style="margin-top:0"></div>
+  <p class="sub" id="lnote" style="margin-top:12px"></p>
+</section>
+
+<section class="band card lv" style="padding-top:0" id="upSec" hidden>
+  <div class="head" style="margin-bottom:4px">
+    <div><h2 id="upT">Uploading now</h2><p class="sub" id="upS"></p></div>
+  </div>
+  <div class="scroll" style="max-height:380px;overflow-y:auto"><table id="up"></table></div>
+</section>
+
+<section class="band card lv" style="padding-top:0" id="latestSec">
+  <div class="head" style="margin-bottom:4px">
+    <div><h2>Latest files received</h2><p class="sub" id="latS"></p></div>
+  </div>
+  <div class="scroll" style="max-height:380px;overflow-y:auto"><table id="latest"></table></div>
+</section>
+
+<section class="band card ov" style="padding-top:0" id="chartSec">
   <div class="head">
     <div><h2 id="mainT">Files received</h2><p class="sub" id="mainS"></p></div>
     <span class="seg" id="gran"><button data-v="h">Per hour</button><button data-v="d">Per day</button><button data-v="w">Per week</button></span>
@@ -129,7 +221,7 @@ pre{overflow-x:auto;background:var(--panel);padding:12px;border-radius:8px}
   <div class="fig"><svg id="main" tabindex="0" role="img" aria-label="Files over time"></svg><div class="tip" id="tip0"></div></div>
 </section>
 
-<section class="band two" style="padding-top:8px">
+<section class="band two ov" style="padding-top:8px">
   <div>
     <h2>Time of day</h2>
     <p class="sub" id="hodS">Total for each hour of the day across the range.</p>
@@ -144,7 +236,23 @@ pre{overflow-x:auto;background:var(--panel);padding:12px;border-radius:8px}
   </div>
 </section>
 
-<section class="band two" style="padding-top:8px">
+<section class="band two ov" style="padding-top:8px" id="quiet">
+  <div>
+    <h2>Quiet spells</h2>
+    <p class="sub" id="qS">Stretches with no files received.</p>
+    <div class="scroll"><table id="qsum"></table></div>
+  </div>
+  <div>
+    <div class="head" style="margin-bottom:4px">
+      <h2 id="qT">No files for over 1 hour</h2>
+      <span class="seg" id="gapSort"><button data-v="new">Newest</button><button data-v="long">Longest</button></span>
+    </div>
+    <div class="scroll" style="max-height:440px;overflow-y:auto"><table id="gaps"></table></div>
+    <p class="more" id="qMore"></p>
+  </div>
+</section>
+
+<section class="band two ov" style="padding-top:8px" id="sizeSec">
   <div>
     <h2>File sizes</h2>
     <p class="sub" id="szS">How many files fell in each size range.</p>
@@ -157,7 +265,7 @@ pre{overflow-x:auto;background:var(--panel);padding:12px;border-radius:8px}
   </div>
 </section>
 
-<section class="band two" style="padding-top:8px">
+<section class="band two ov" style="padding-top:8px" id="accSec">
   <div>
     <h2>Accounts</h2>
     <p class="sub">Who sent files in this range.</p>
@@ -170,7 +278,7 @@ pre{overflow-x:auto;background:var(--panel);padding:12px;border-radius:8px}
   </div>
 </section>
 
-<section class="band" style="padding-top:8px">
+<section class="band ov" style="padding-top:8px">
   <details id="tbl">
     <summary>Table of the chart above</summary>
     <div class="btns" style="margin:10px 0"><button id="copy" type="button">Copy as CSV</button><span class="sample" id="copied"></span></div>
@@ -192,6 +300,411 @@ scp you@ftp-server:'/var/log/xferlog* /var/log/vsftpd.log*' .</pre>
 # then open http://localhost:8470</pre>
   </details>
 </section>
+
+<section class="band sp" id="splunkSec" style="padding-top:22px">
+  <div class="guide">
+  <h2 class="gt">Set this up in Splunk</h2>
+  <p class="sub">The same views, built from the same logs inside Splunk: an index, a forwarder on the FTP server, field extraction, a dashboard and two alerts. Splunk adds alerting and long history; this page stays quicker to read and needs nothing installed.</p>
+  <p class="warn"><b>Check against your own setup.</b> These files have not been run on a Splunk instance here. Test with a few days of logs before relying on them, and check the settings in step 1.</p>
+
+  <h3><span class="num">1</span>Fill in your settings and download the app</h3>
+  <p>Everything is one Splunk app, <code>ftp_traffic</code>. Fill these in and every file below updates; the download carries the same values.</p>
+  <div class="cfg">
+    <label>FTP server time zone<input id="cTZ" value="Asia/Tokyo" spellcheck="false"></label>
+    <label>Folder uploads arrive in<input id="cWATCH" value="/srv/ftp/inbound" spellcheck="false"></label>
+    <label>Email for alerts<input id="cEMAIL" value="you@example.com" spellcheck="false" type="email"></label>
+  </div>
+  <div class="btns" style="margin:14px 0 6px;align-items:center"><button type="button" class="filebtn" id="dlApp" style="border:0">Download ftp_traffic.spl</button><span class="sample" id="dlMsg">Built in this browser from the files shown on this page.</span></div>
+  <p><b>On the Splunk server:</b> Apps → Manage Apps → <b>Install app from file</b>, choose <code>ftp_traffic.spl</code>, then restart Splunk. That gives you the index, the field extraction, the dashboard (<b>FTP traffic</b> in the app menu) and the alerts.</p>
+  <p><b>On the FTP server's forwarder:</b> unpack the same file into the forwarder's apps folder and restart it. That sends the logs and runs the uploads script.</p>
+  <div class="code"><div class="ch"><span>shell, on the FTP server</span><button type="button" class="cp">Copy</button></div><pre>sudo tar -xzf ftp_traffic.spl -C /opt/splunkforwarder/etc/apps/
+sudo chown -R splunkfwd: /opt/splunkforwarder/etc/apps/ftp_traffic
+sudo /opt/splunkforwarder/bin/splunk add forward-server splunk-host:9997   # once, if not set up yet
+sudo /opt/splunkforwarder/bin/splunk restart</pre></div>
+  <p>On a single machine that is both, the Splunk server step is all you need. In a bigger setup, install it on the indexers too, for the time stamps. The rest of this page shows each file in the app, what it does, and how to check it.</p>
+  <div class="code"><div class="ch"><span>what is in the app</span><button type="button" class="cp">Copy</button></div><pre>ftp_traffic/
+├── bin/
+│   └── ftp_inprogress.sh          (runs on the forwarder)
+├── metadata/
+│   └── default.meta               (shares the settings with all of Splunk)
+└── default/
+    ├── app.conf
+    ├── indexes.conf               (creates the ftp index)
+    ├── inputs.conf                (used on the forwarder)
+    ├── props.conf                 (indexers and search heads)
+    ├── savedsearches.conf         (search head)
+    └── data/ui/
+        ├── nav/default.xml        (opens the app on the dashboard)
+        └── views/ftp_traffic.xml  (the dashboard)</pre></div>
+  <div class="code" data-path="default/app.conf" data-mode="644"><div class="ch"><span>default/app.conf</span><button type="button" class="cp">Copy</button></div><pre>[package]
+id = ftp_traffic
+
+[install]
+state = enabled
+
+[ui]
+is_visible = true
+label = FTP traffic
+
+[launcher]
+version = 1.0.0
+description = FTP files received, quiet spells, failures and uploads in progress</pre></div>
+  <div class="code" data-path="metadata/default.meta" data-mode="644"><div class="ch"><span>metadata/default.meta</span><button type="button" class="cp">Copy</button></div><pre>[]
+access = read : [ * ], write : [ admin ]
+export = system</pre></div>
+
+  <h3><span class="num">2</span>Create the index</h3>
+  <p>The app creates the <code>ftp</code> index with this file. To make it yourself instead: <b>Settings → Indexes → New Index</b>, name it <code>ftp</code>.</p>
+  <div class="code" data-path="default/indexes.conf" data-mode="644"><div class="ch"><span>default/indexes.conf</span><button type="button" class="cp">Copy</button></div><pre>[ftp]
+homePath   = $SPLUNK_DB/ftp/db
+coldPath   = $SPLUNK_DB/ftp/colddb
+thawedPath = $SPLUNK_DB/ftp/thaweddb</pre></div>
+
+  <h3><span class="num">3</span>Send the logs from the FTP server</h3>
+  <p>The Splunk Universal Forwarder on the FTP server reads these. Use the log paths from the table on the Overview page if yours differ (ProFTPD: <code>/var/log/proftpd/xferlog</code>; Pure-FTPd: <code>/var/log/pureftpd.log</code>).</p>
+  <div class="code" data-path="default/inputs.conf" data-mode="644"><div class="ch"><span>default/inputs.conf</span><button type="button" class="cp">Copy</button></div><pre>[monitor:///var/log/xferlog]
+sourcetype = ftp:xferlog
+index = ftp
+
+[monitor:///var/log/vsftpd.log]
+sourcetype = ftp:vsftpd
+index = ftp
+
+# uploads still arriving (step 4); remove if you don&#x27;t use dot-names
+[script://./bin/ftp_inprogress.sh]
+interval = 10
+sourcetype = ftp:inprogress
+index = ftp</pre></div>
+  <p>The forwarder follows log rotation by itself. To load the history already rotated away, add each old file once:</p>
+  <div class="code"><div class="ch"><span>shell, on the FTP server</span><button type="button" class="cp">Copy</button></div><pre># once, for the rotated history (repeat per file; .gz is fine)
+sudo /opt/splunkforwarder/bin/splunk add oneshot /var/log/xferlog.1 -sourcetype ftp:xferlog -index ftp
+sudo /opt/splunkforwarder/bin/splunk add oneshot /var/log/xferlog.2.gz -sourcetype ftp:xferlog -index ftp</pre></div>
+  <p>The forwarder's user (usually <code>splunkfwd</code>) needs to read the logs. Adding it to the <code>adm</code> group is the usual way; it doesn't need root.</p>
+
+  <h3><span class="num">4</span>Teach Splunk the log format</h3>
+  <p><code>TZ</code> comes from step 1: these logs carry no zone of their own. Counting uses xferlog only and takes logins from vsftpd.log, because both files record every upload and counting both would double the numbers.</p>
+  <div class="code" data-path="default/props.conf" data-mode="644" data-tpl="[ftp:xferlog]
+SHOULD_LINEMERGE = false
+TIME_PREFIX = ^
+TIME_FORMAT = %a %b %d %H:%M:%S %Y
+MAX_TIMESTAMP_LOOKAHEAD = 25
+# the log has no time zone: use the FTP server&#x27;s own
+TZ = {{TZ}}
+EXTRACT-xfer = ^\w{3} \w{3} +\d+ [\d:]{8} \d{4} (?&lt;xfer_secs&gt;\d+) (?&lt;src_ip&gt;\S+) (?&lt;bytes&gt;\d+) (?&lt;file&gt;.+) (?&lt;xfer_type&gt;[ab]) \S (?&lt;direction&gt;[iod]) (?&lt;access_mode&gt;[agr]) (?&lt;user&gt;\S+) \S+ \d \S+(?: (?&lt;status&gt;[ci]))?\s*$
+
+[ftp:vsftpd]
+SHOULD_LINEMERGE = false
+TIME_PREFIX = ^
+TIME_FORMAT = %a %b %d %H:%M:%S %Y
+MAX_TIMESTAMP_LOOKAHEAD = 25
+TZ = {{TZ}}
+EXTRACT-vs = \[pid \d+\](?: \[(?&lt;user&gt;[^\]]*)\])? (?:(?&lt;result&gt;OK|FAIL) )?(?&lt;action&gt;[A-Z]+): Client &quot;(?:::ffff:)?(?&lt;src_ip&gt;[^&quot;]*)&quot;(?:, &quot;(?&lt;file&gt;[^&quot;]*)&quot;)?(?:, (?&lt;bytes&gt;\d+) bytes)?
+
+[ftp:inprogress]
+SHOULD_LINEMERGE = false
+KV_MODE = auto
+"><div class="ch"><span>default/props.conf</span><button type="button" class="cp">Copy</button></div><pre>[ftp:xferlog]
+SHOULD_LINEMERGE = false
+TIME_PREFIX = ^
+TIME_FORMAT = %a %b %d %H:%M:%S %Y
+MAX_TIMESTAMP_LOOKAHEAD = 25
+# the log has no time zone: use the FTP server&#x27;s own
+TZ = Asia/Tokyo
+EXTRACT-xfer = ^\w{3} \w{3} +\d+ [\d:]{8} \d{4} (?&lt;xfer_secs&gt;\d+) (?&lt;src_ip&gt;\S+) (?&lt;bytes&gt;\d+) (?&lt;file&gt;.+) (?&lt;xfer_type&gt;[ab]) \S (?&lt;direction&gt;[iod]) (?&lt;access_mode&gt;[agr]) (?&lt;user&gt;\S+) \S+ \d \S+(?: (?&lt;status&gt;[ci]))?\s*$
+
+[ftp:vsftpd]
+SHOULD_LINEMERGE = false
+TIME_PREFIX = ^
+TIME_FORMAT = %a %b %d %H:%M:%S %Y
+MAX_TIMESTAMP_LOOKAHEAD = 25
+TZ = Asia/Tokyo
+EXTRACT-vs = \[pid \d+\](?: \[(?&lt;user&gt;[^\]]*)\])? (?:(?&lt;result&gt;OK|FAIL) )?(?&lt;action&gt;[A-Z]+): Client &quot;(?:::ffff:)?(?&lt;src_ip&gt;[^&quot;]*)&quot;(?:, &quot;(?&lt;file&gt;[^&quot;]*)&quot;)?(?:, (?&lt;bytes&gt;\d+) bytes)?
+
+[ftp:inprogress]
+SHOULD_LINEMERGE = false
+KV_MODE = auto</pre></div>
+  <p>Restart Splunk, then check that the fields come out. Every row should have a user, an address, a size and a file:</p>
+  <div class="code"><div class="ch"><span>Search</span><button type="button" class="cp">Copy</button></div><pre>index=ftp sourcetype=ftp:xferlog direction=i status=c
+| table _time user src_ip bytes file
+| head 20</pre></div>
+  <p>If dates from the 1st to the 9th of a month land on the wrong day, the space-padded day is the cause: try <code>%e</code> in place of <code>%d</code> in <code>TIME_FORMAT</code>.</p>
+
+  <h3><span class="num">5</span>Uploads still arriving (optional)</h3>
+  <p>The logs only record a file once it has finished, so the forwarder runs a small script every 10 seconds that lists the files whose names start with a dot. The folder comes from step 1.</p>
+  <div class="code" data-path="bin/ftp_inprogress.sh" data-mode="755" data-tpl="#!/bin/sh
+# Lists uploads still arriving: files whose names start with a dot.
+# Change the folder; add more find lines for more folders.
+find {{WATCH}} -maxdepth 1 -type f -name &#x27;.*&#x27; \
+  ! -name .ftpquota ! -name .htaccess ! -name .message \
+  -printf &#x27;path=&quot;%p&quot; size=%s mtime=%T@\n&#x27;
+"><div class="ch"><span>bin/ftp_inprogress.sh</span><button type="button" class="cp">Copy</button></div><pre>#!/bin/sh
+# Lists uploads still arriving: files whose names start with a dot.
+# Change the folder; add more find lines for more folders.
+find /srv/ftp/inbound -maxdepth 1 -type f -name &#x27;.*&#x27; \
+  ! -name .ftpquota ! -name .htaccess ! -name .message \
+  -printf &#x27;path=&quot;%p&quot; size=%s mtime=%T@\n&#x27;</pre></div>
+  <div class="code"><div class="ch"><span>shell, on the FTP server</span><button type="button" class="cp">Copy</button></div><pre>sudo chmod 755 /opt/splunkforwarder/etc/apps/ftp_traffic/bin/ftp_inprogress.sh
+# the forwarder&#x27;s user must be able to list the folder
+sudo -u splunkfwd /opt/splunkforwarder/etc/apps/ftp_traffic/bin/ftp_inprogress.sh</pre></div>
+  <p>The second line should print nothing when no upload is running, and one line per upload while one is. It only lists the folder; it never opens the files, so it can't get in the way of an upload.</p>
+
+  <h3><span class="num">6</span>Add the dashboard</h3>
+  <p>The app installs this as <b>FTP traffic</b>. To add it by hand instead: <b>Dashboards → Create New Dashboard</b> (Classic), then <b>Edit → Source</b> and replace everything with it. It has a range picker, the uploading-now and latest-files panels refreshing on their own, the charts, the heatmap, quiet spells with a threshold picker, accounts and failures.</p>
+  <div class="code" data-path="default/data/ui/views/ftp_traffic.xml" data-mode="644"><div class="ch"><span>default/data/ui/views/ftp_traffic.xml</span><button type="button" class="cp">Copy</button></div><pre>&lt;form version=&quot;1.1&quot; theme=&quot;light&quot;&gt;
+  &lt;label&gt;FTP traffic&lt;/label&gt;
+  &lt;fieldset submitButton=&quot;false&quot;&gt;
+    &lt;input type=&quot;time&quot; token=&quot;t&quot;&gt;
+      &lt;label&gt;Range&lt;/label&gt;
+      &lt;default&gt;&lt;earliest&gt;-30d@d&lt;/earliest&gt;&lt;latest&gt;now&lt;/latest&gt;&lt;/default&gt;
+    &lt;/input&gt;
+    &lt;input type=&quot;dropdown&quot; token=&quot;gap&quot;&gt;
+      &lt;label&gt;Quiet for over&lt;/label&gt;
+      &lt;choice value=&quot;3600&quot;&gt;1 hour&lt;/choice&gt;&lt;choice value=&quot;7200&quot;&gt;2 hours&lt;/choice&gt;
+      &lt;choice value=&quot;10800&quot;&gt;3 hours&lt;/choice&gt;&lt;choice value=&quot;21600&quot;&gt;6 hours&lt;/choice&gt;
+      &lt;choice value=&quot;43200&quot;&gt;12 hours&lt;/choice&gt;&lt;choice value=&quot;86400&quot;&gt;24 hours&lt;/choice&gt;
+      &lt;default&gt;3600&lt;/default&gt;
+    &lt;/input&gt;
+  &lt;/fieldset&gt;
+
+  &lt;row&gt;
+    &lt;panel&gt;&lt;title&gt;Uploading now&lt;/title&gt;
+      &lt;table&gt;
+        &lt;search&gt;
+          &lt;query&gt;&lt;![CDATA[index=ftp sourcetype=ftp:inprogress earliest=-2m
+| stats earliest(_time) as t0 earliest(size) as s0 latest(_time) as seen latest(size) as size latest(mtime) as mtime by path
+| where seen &gt; now()-25
+| eval file=replace(path,&quot;^(.*/)\.&quot;,&quot;\1&quot;), so_far=round(size/1024,1).&quot; KB&quot;, speed=round((size-s0)/max(seen-t0,1)/1024,1).&quot; KB/s&quot;, status=if(now()-mtime&gt;300,&quot;STALLED&quot;,&quot;uploading&quot;)
+| table file so_far speed status]]&gt;&lt;/query&gt;
+          &lt;refresh&gt;10s&lt;/refresh&gt;&lt;refreshType&gt;delay&lt;/refreshType&gt;
+        &lt;/search&gt;
+        &lt;option name=&quot;drilldown&quot;&gt;none&lt;/option&gt;
+      &lt;/table&gt;
+    &lt;/panel&gt;
+    &lt;panel&gt;&lt;title&gt;Last file received&lt;/title&gt;
+      &lt;single&gt;
+        &lt;search&gt;
+          &lt;query&gt;&lt;![CDATA[index=ftp sourcetype=ftp:xferlog direction=i status=c earliest=-30d
+| stats max(_time) as last | eval ago=tostring(now()-last,&quot;duration&quot;) | fields ago]]&gt;&lt;/query&gt;
+          &lt;refresh&gt;30s&lt;/refresh&gt;&lt;refreshType&gt;delay&lt;/refreshType&gt;
+        &lt;/search&gt;
+      &lt;/single&gt;
+    &lt;/panel&gt;
+    &lt;panel&gt;&lt;title&gt;Files today&lt;/title&gt;
+      &lt;single&gt;
+        &lt;search&gt;
+          &lt;query&gt;&lt;![CDATA[index=ftp sourcetype=ftp:xferlog direction=i status=c earliest=@d | stats count]]&gt;&lt;/query&gt;
+          &lt;refresh&gt;30s&lt;/refresh&gt;&lt;refreshType&gt;delay&lt;/refreshType&gt;
+        &lt;/search&gt;
+      &lt;/single&gt;
+    &lt;/panel&gt;
+  &lt;/row&gt;
+
+  &lt;row&gt;
+    &lt;panel&gt;&lt;title&gt;Latest files received&lt;/title&gt;
+      &lt;table&gt;
+        &lt;search&gt;
+          &lt;query&gt;&lt;![CDATA[index=ftp sourcetype=ftp:xferlog direction=i status=c earliest=-7d
+| head 50 | eval size=round(bytes/1024,1).&quot; KB&quot; | table _time file user size src_ip]]&gt;&lt;/query&gt;
+          &lt;refresh&gt;30s&lt;/refresh&gt;&lt;refreshType&gt;delay&lt;/refreshType&gt;
+        &lt;/search&gt;
+        &lt;option name=&quot;drilldown&quot;&gt;none&lt;/option&gt;&lt;option name=&quot;count&quot;&gt;10&lt;/option&gt;
+      &lt;/table&gt;
+    &lt;/panel&gt;
+  &lt;/row&gt;
+
+  &lt;row&gt;
+    &lt;panel&gt;&lt;title&gt;Files received&lt;/title&gt;
+      &lt;chart&gt;
+        &lt;search&gt;
+          &lt;query&gt;&lt;![CDATA[index=ftp sourcetype=ftp:xferlog direction=i status=c | timechart count]]&gt;&lt;/query&gt;
+          &lt;earliest&gt;$t.earliest$&lt;/earliest&gt;&lt;latest&gt;$t.latest$&lt;/latest&gt;
+        &lt;/search&gt;
+        &lt;option name=&quot;charting.chart&quot;&gt;column&lt;/option&gt;
+        &lt;option name=&quot;charting.legend.placement&quot;&gt;none&lt;/option&gt;
+      &lt;/chart&gt;
+    &lt;/panel&gt;
+  &lt;/row&gt;
+
+  &lt;row&gt;
+    &lt;panel&gt;&lt;title&gt;Time of day&lt;/title&gt;
+      &lt;chart&gt;
+        &lt;search&gt;
+          &lt;query&gt;&lt;![CDATA[index=ftp sourcetype=ftp:xferlog direction=i status=c
+| eval hour=strftime(_time,&quot;%H&quot;) | stats count by hour | sort hour]]&gt;&lt;/query&gt;
+          &lt;earliest&gt;$t.earliest$&lt;/earliest&gt;&lt;latest&gt;$t.latest$&lt;/latest&gt;
+        &lt;/search&gt;
+        &lt;option name=&quot;charting.chart&quot;&gt;column&lt;/option&gt;
+        &lt;option name=&quot;charting.legend.placement&quot;&gt;none&lt;/option&gt;
+      &lt;/chart&gt;
+    &lt;/panel&gt;
+    &lt;panel&gt;&lt;title&gt;Weekday by hour&lt;/title&gt;
+      &lt;table&gt;
+        &lt;search&gt;
+          &lt;query&gt;&lt;![CDATA[index=ftp sourcetype=ftp:xferlog direction=i status=c
+| eval day=strftime(_time,&quot;%u %a&quot;), hour=strftime(_time,&quot;%H&quot;)
+| chart count over day by hour limit=0 | fillnull value=0]]&gt;&lt;/query&gt;
+          &lt;earliest&gt;$t.earliest$&lt;/earliest&gt;&lt;latest&gt;$t.latest$&lt;/latest&gt;
+        &lt;/search&gt;
+        &lt;option name=&quot;drilldown&quot;&gt;none&lt;/option&gt;
+        &lt;format type=&quot;color&quot;&gt;
+          &lt;colorPalette type=&quot;minMidMax&quot; minColor=&quot;#FFFFFF&quot; maxColor=&quot;#1D2BD8&quot;&gt;&lt;/colorPalette&gt;
+          &lt;scale type=&quot;minMidMax&quot;&gt;&lt;/scale&gt;
+        &lt;/format&gt;
+      &lt;/table&gt;
+    &lt;/panel&gt;
+  &lt;/row&gt;
+
+  &lt;row&gt;
+    &lt;panel&gt;&lt;title&gt;Quiet spells&lt;/title&gt;
+      &lt;table&gt;
+        &lt;search&gt;
+          &lt;query&gt;&lt;![CDATA[index=ftp sourcetype=ftp:xferlog direction=i status=c
+| sort 0 _time
+| streamstats current=f last(_time) as prev
+| eval gap=_time-prev
+| stats count(eval(gap&gt;3600)) as &quot;over 1 h&quot; count(eval(gap&gt;7200)) as &quot;over 2 h&quot; count(eval(gap&gt;10800)) as &quot;over 3 h&quot; count(eval(gap&gt;21600)) as &quot;over 6 h&quot; count(eval(gap&gt;43200)) as &quot;over 12 h&quot; count(eval(gap&gt;86400)) as &quot;over 24 h&quot; max(gap) as longest
+| eval longest=tostring(longest,&quot;duration&quot;)]]&gt;&lt;/query&gt;
+          &lt;earliest&gt;$t.earliest$&lt;/earliest&gt;&lt;latest&gt;$t.latest$&lt;/latest&gt;
+        &lt;/search&gt;
+        &lt;option name=&quot;drilldown&quot;&gt;none&lt;/option&gt;
+      &lt;/table&gt;
+    &lt;/panel&gt;
+    &lt;panel&gt;&lt;title&gt;No files for over the chosen time&lt;/title&gt;
+      &lt;table&gt;
+        &lt;search&gt;
+          &lt;query&gt;&lt;![CDATA[index=ftp sourcetype=ftp:xferlog direction=i status=c
+| sort 0 _time
+| streamstats current=f last(_time) as prev
+| eval gap=_time-prev
+| where gap&gt;$gap$
+| eval last_file=strftime(prev,&quot;%b %d %H:%M&quot;), next_file=strftime(_time,&quot;%b %d %H:%M&quot;), quiet_for=tostring(gap,&quot;duration&quot;)
+| sort - _time | table last_file next_file quiet_for]]&gt;&lt;/query&gt;
+          &lt;earliest&gt;$t.earliest$&lt;/earliest&gt;&lt;latest&gt;$t.latest$&lt;/latest&gt;
+        &lt;/search&gt;
+        &lt;option name=&quot;drilldown&quot;&gt;none&lt;/option&gt;
+      &lt;/table&gt;
+    &lt;/panel&gt;
+  &lt;/row&gt;
+
+  &lt;row&gt;
+    &lt;panel&gt;&lt;title&gt;Accounts&lt;/title&gt;
+      &lt;table&gt;
+        &lt;search&gt;
+          &lt;query&gt;&lt;![CDATA[index=ftp sourcetype=ftp:xferlog direction=i status=c
+| stats count as files sum(bytes) as bytes max(_time) as last by user
+| eval data=round(bytes/1048576,1).&quot; MB&quot;, last=strftime(last,&quot;%b %d %H:%M&quot;)
+| sort - files | table user files data last]]&gt;&lt;/query&gt;
+          &lt;earliest&gt;$t.earliest$&lt;/earliest&gt;&lt;latest&gt;$t.latest$&lt;/latest&gt;
+        &lt;/search&gt;
+        &lt;option name=&quot;drilldown&quot;&gt;none&lt;/option&gt;
+      &lt;/table&gt;
+    &lt;/panel&gt;
+    &lt;panel&gt;&lt;title&gt;Latest failures&lt;/title&gt;
+      &lt;table&gt;
+        &lt;search&gt;
+          &lt;query&gt;&lt;![CDATA[index=ftp (sourcetype=ftp:xferlog direction=i status=i) OR (sourcetype=ftp:vsftpd result=FAIL action IN (UPLOAD, LOGIN))
+| eval what=if(action==&quot;LOGIN&quot;,&quot;Login&quot;,&quot;Upload&quot;)
+| head 20 | table _time what user src_ip file]]&gt;&lt;/query&gt;
+          &lt;earliest&gt;$t.earliest$&lt;/earliest&gt;&lt;latest&gt;$t.latest$&lt;/latest&gt;
+        &lt;/search&gt;
+        &lt;option name=&quot;drilldown&quot;&gt;none&lt;/option&gt;
+      &lt;/table&gt;
+    &lt;/panel&gt;
+  &lt;/row&gt;
+&lt;/form&gt;</pre></div>
+  <p>This menu file makes the dashboard the page the app opens on, with Search next to it:</p>
+  <div class="code" data-path="default/data/ui/nav/default.xml" data-mode="644"><div class="ch"><span>default/data/ui/nav/default.xml</span><button type="button" class="cp">Copy</button></div><pre>&lt;nav search_view=&quot;search&quot;&gt;
+  &lt;view name=&quot;ftp_traffic&quot; default=&quot;true&quot; /&gt;
+  &lt;view name=&quot;search&quot; /&gt;
+&lt;/nav&gt;</pre></div>
+
+  <h3><span class="num">7</span>Get told when files stop</h3>
+  <p>This is what Splunk adds over this page. The first alert emails when no files have arrived for 2 hours on a weekday between 08:00 and 18:59. The second emails when an upload has had no new data for 10 minutes. The email comes from step 1; change the hours in <code>cron_schedule</code> to your working day. Email needs the mail server set under <b>Settings → Server settings → Email settings</b>. Alerts need a paid Splunk license; Splunk Free has none.</p>
+  <div class="code" data-path="default/savedsearches.conf" data-mode="644" data-tpl="[FTP - no files for 2 hours]
+search = index=ftp sourcetype=ftp:xferlog direction=i status=c | stats count | where count=0
+dispatch.earliest_time = -2h
+dispatch.latest_time = now
+enableSched = 1
+cron_schedule = */15 8-18 * * 1-5
+counttype = number of events
+relation = greater than
+quantity = 0
+alert.suppress = 1
+alert.suppress.period = 2h
+alert.track = 1
+action.email = 1
+action.email.to = {{EMAIL}}
+action.email.subject = FTP: no files received for 2 hours
+
+[FTP - upload stalled]
+search = index=ftp sourcetype=ftp:inprogress earliest=-2m | stats latest(_time) as seen latest(mtime) as mtime by path | where seen &gt; now()-25 AND now()-mtime &gt; 600
+dispatch.earliest_time = -2m
+dispatch.latest_time = now
+enableSched = 1
+cron_schedule = */5 * * * *
+counttype = number of events
+relation = greater than
+quantity = 0
+alert.suppress = 1
+alert.suppress.fields = path
+alert.suppress.period = 1h
+alert.track = 1
+action.email = 1
+action.email.to = {{EMAIL}}
+action.email.subject = FTP: an upload has stalled
+"><div class="ch"><span>default/savedsearches.conf</span><button type="button" class="cp">Copy</button></div><pre>[FTP - no files for 2 hours]
+search = index=ftp sourcetype=ftp:xferlog direction=i status=c | stats count | where count=0
+dispatch.earliest_time = -2h
+dispatch.latest_time = now
+enableSched = 1
+cron_schedule = */15 8-18 * * 1-5
+counttype = number of events
+relation = greater than
+quantity = 0
+alert.suppress = 1
+alert.suppress.period = 2h
+alert.track = 1
+action.email = 1
+action.email.to = you@example.com
+action.email.subject = FTP: no files received for 2 hours
+
+[FTP - upload stalled]
+search = index=ftp sourcetype=ftp:inprogress earliest=-2m | stats latest(_time) as seen latest(mtime) as mtime by path | where seen &gt; now()-25 AND now()-mtime &gt; 600
+dispatch.earliest_time = -2m
+dispatch.latest_time = now
+enableSched = 1
+cron_schedule = */5 * * * *
+counttype = number of events
+relation = greater than
+quantity = 0
+alert.suppress = 1
+alert.suppress.fields = path
+alert.suppress.period = 1h
+alert.track = 1
+action.email = 1
+action.email.to = you@example.com
+action.email.subject = FTP: an upload has stalled</pre></div>
+
+  <h3><span class="num">8</span>What each view on this page becomes</h3>
+  <div class="scroll"><table>
+    <thead><tr><th>This page</th><th>In Splunk</th></tr></thead>
+    <tbody>
+      <tr><td>Range buttons</td><td>The time picker at the top of the dashboard</td></tr>
+      <tr><td>Files per hour, day, week</td><td><code>timechart</code>; change the span from the panel's menu</td></tr>
+      <tr><td>Weekday by hour</td><td>A table coloured from white to blue</td></tr>
+      <tr><td>Quiet spells</td><td><code>streamstats</code> between files; a drop-down picks the threshold. The gap still running since the last file shows as <i>Last file received</i>.</td></tr>
+      <tr><td>Uploading now</td><td>The script in step 5, every 10 seconds instead of every second</td></tr>
+      <tr><td>Nothing on this page</td><td>Alerts by email (step 7), and years of searchable history</td></tr>
+    </tbody>
+  </table></div>
+  <p class="sub" style="margin-top:14px">Cost: Splunk licenses by data indexed per day. FTP logs are small; the step 5 script adds one short event per upload in progress every 10 seconds.</p>
+  </div>
+</section>
+
+<footer class="band foot ov" id="summary">
+  <h2 class="ftitle" id="title">FTP traffic</h2>
+  <p class="sub" id="lede">Reading logs…</p>
+</footer>
 
 <script>
 {
@@ -229,10 +742,15 @@ function parse(text){
   return {x,v,lines,bad};
 }
 
-const S={files:[],sample:true,live:false,range:'30',metric:'in',gran:'d',big:'1073741824'};
-try{for(const k of ['range','gran','big']){const v=localStorage.getItem('ftpc-'+k);if(v)S[k]=v}}catch(e){}
+const S={files:[],sample:true,live:false,range:'30',metric:'in',gran:'d',big:'1073741824',gap:'1',gapSort:'new',sim:[]};
+try{for(const k of ['range','gran','big','gap','gapSort']){const v=localStorage.getItem('ftpc-'+k);if(v)S[k]=v}}catch(e){}
 const BIGL={'104857600':'100 MB','1073741824':'1 GB','10737418240':'10 GB'};
 const KB=1024,SZB=[[0,'<1 KB'],[KB,'1–10 KB'],[10*KB,'10–100 KB'],[100*KB,'100 KB–1 MB'],[KB**2,'1–10 MB'],[10*KB**2,'10–100 MB'],[100*KB**2,'100 MB–1 GB'],[KB**3,'1–10 GB'],[10*KB**3,'10 GB+']];
+const QT=[1,2,3,6,12,24];if(!QT.includes(+S.gap))S.gap='1';
+const dur=ms=>{const m=Math.round(ms/6e4);if(m<60)return m+' min';const h=Math.floor(m/60),mm=m%60;if(h<24)return h+' h'+(mm?' '+mm+' min':'');const d=Math.floor(h/24),hh=h%24;return d+' d'+(hh?' '+hh+' h':'')};
+const hrs=n=>n+(n===1?' hour':' hours');
+const ago=ms=>{const m=Math.floor(ms/6e4);if(m<1)return 'just now';if(m<60)return m+' min ago';const h=Math.floor(m/60);if(h<24)return h+' h ago';return Math.floor(h/24)+' d ago'};
+const stamp=t=>{const d=new Date(t);return dLab(t)+' '+p2(d.getHours())+':'+p2(d.getMinutes())};
 
 function events(){
   const X=S.files.flatMap(f=>f.x),V=S.files.flatMap(f=>f.v);
@@ -249,12 +767,13 @@ const METRICS={in:['Received','Files received','files'],out:['Sent','Files sent'
 function render(){
   const E=events();
   const all=[E.in,E.out,E.inFail,E.loginFail];
-  ['range','gran','big'].forEach(id=>document.querySelectorAll('#'+id+' button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===S[id])));
+  ['range','gran','big','gapSort'].forEach(id=>document.querySelectorAll('#'+id+' button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===S[id])));
   const avail=Object.keys(METRICS).filter(k=>k==='in'||E[k].length);
   if(!avail.includes(S.metric))S.metric='in';
   $('#metric').innerHTML=avail.map(k=>`<button data-v="${k}" aria-pressed="${k===S.metric}">${METRICS[k][0]}</button>`).join('');
   $('#samplenote').style.display=S.sample?'':'none';
-  $('#reset').style.display=S.live?'none':'';
+  $('#reset').style.display=S.live||S.sample?'none':'';
+  $('#filesSum').textContent=S.sample?'Files · sample':`Files · ${S.files.length}`;
   $('#chips').innerHTML=S.files.map(f=>`<div class="chip"><b>${esc(f.name)}</b><span class="nw">${f.x.length?'xferlog':f.v.length?'FTP log':f.lines?'not recognised':'empty'} · ${nf(f.x.length+f.v.length)} entries${f.bad?' · '+nf(f.bad)+' skipped':''}</span></div>`).join('');
   // loops, not Math.max(...arr): months of logs overflow the argument limit
   let maxT=-Infinity,minT=Infinity;
@@ -282,6 +801,12 @@ function render(){
   const avg=sizes.length?szSum/sizes.length:0,med=sizes.length?(sizes.length%2?sizes[sizes.length>>1]:(sizes[sizes.length/2-1]+sizes[sizes.length/2])/2):0;
   if(!BIGL[S.big])S.big='1073741824';
   const bigMin=+S.big,bigs=SZ.filter(e=>e.b>=bigMin);let bigSum=0;for(const e of bigs)bigSum+=e.b;
+  // quiet spells: gaps between received files, plus from the range start to the first file and from the last file to the end
+  const ts=rec.map(e=>e.t).sort((a,b)=>a-b);
+  const gaps=[];let prev=start;
+  for(const t of ts){if(t-prev>36e5)gaps.push({a:prev,b:t,lead:prev===start&&t===ts[0]});prev=t}
+  if(maxT-prev>36e5)gaps.push({a:prev,b:maxT,tail:true,lead:!ts.length});
+  let longest=null;for(const q of gaps)if(!longest||q.b-q.a>longest.b-longest.a)longest=q;
   // headline
   const rl=dLab(start)+' to '+dLab(maxT);
   if(rec.length){
@@ -296,6 +821,7 @@ function render(){
     ['Data received',fmtB(rec.reduce((s,e)=>s+e.b,0)),''],
     ['Average file size',sizes.length?fmtB(avg):'–',sizes.length?'median '+fmtB(med):''],
     ['Over '+BIGL[S.big],nf(bigs.length),bigs.length?fmtB(bigSum)+' in total':'files '+szWhat],
+    ['Longest quiet spell',longest?dur(longest.b-longest.a):'–',longest?'from '+stamp(longest.a):'never over an hour'],
     ['Failed uploads',nf(fails.length),rec.length+fails.length?((fails.length/(rec.length+fails.length))*100).toFixed(1)+'% of attempts':'']
   ];
   $('#tiles').innerHTML=tiles.map(t=>`<div class="tile"><span>${t[0]}</span><b class="${t[0]==='Failed uploads'&&fails.length?'flag':''}">${esc(t[1])}</b><small>${esc(t[2])}</small></div>`).join('');
@@ -331,6 +857,31 @@ function render(){
   const hmFocus=document.activeElement?.closest?.('.hm i');const keep=hmFocus?[hmFocus.dataset.r,hmFocus.dataset.c]:null;
   $('#hm').innerHTML=h;
   if(keep){const c=$(`#hm i[data-r="${keep[0]}"][data-c="${keep[1]}"]`);c&&c.focus()}else $('#hmRead').innerHTML='&nbsp;';
+  // latest files received, newest first
+  const allIn=E.in.slice().sort((a,b)=>b.t-a.t),lt=allIn.slice(0,200),nowT=S.live?serverNow():Date.now(),rel=S.live||S.sample;
+  {const ref=rel?nowT:(allIn[0]?.t??nowT),d0=day0(ref);let today=0,hour=0,bytes=0;
+   for(const e of allIn){if(e.t<d0&&e.t<ref-36e5)break;if(e.t>=d0){today++;bytes+=e.b}if(e.t>ref-36e5)hour++}
+   const failsToday=E.inFail.filter(e=>e.t>=d0).length,last=allIn[0];
+   const lt2=[[rel?'Files today':'Files on '+dLab(ref),nf(today),fmtB(bytes)],[rel?'Last hour':'Last hour of the log',nf(hour),'files'],
+     ['Last file',last?(rel?ago(Math.max(0,nowT-last.t)).replace('just now','Just now'):hLab(last.t).replace(':00',':'+p2(new Date(last.t).getMinutes()))):'–',last?esc((last.f||'').split('/').pop())+' · '+esc(last.u||''):''],
+     [rel?'Failed uploads today':'Failed uploads on '+dLab(ref),nf(failsToday),'']];
+   $('#ltiles').innerHTML=lt2.map(t=>`<div class="tile"><span>${t[0]}</span><b class="${t[0].startsWith('Failed')&&failsToday?'flag':''}">${t[1]}</b><small>${t[2]}</small></div>`).join('');
+   $('#lnote').textContent=S.live?('To see uploads while they are still arriving, start ftpstream.py with --watch and the folder they come into.'):S.sample?'Made-up server: a new upload starts every half minute or so.':'These are the logs you loaded, so nothing new will arrive. Run ftpstream.py on the server to watch it live.';
+   $('#lnote').hidden=!$('#lnote').textContent||!!(S.live&&S.inc&&S.inc.on)}
+  const seen=S.seenT||0;
+  $('#latS').textContent='Newest first, across all the logs. A file shows up once its upload has finished.'+(S.live?' New files appear at the top as they arrive.':S.sample?' The sample’s made-up uploads land here when they finish.':'');
+  $('#latest').innerHTML=lt.length?`<thead><tr><th>Received</th>${rel?'<th class="hide-s"></th>':''}<th>File</th><th>Account</th><th class="n">Size</th><th class="hide-s">From</th></tr></thead><tbody>`+lt.map(e=>{const nm=(e.f||'').split('/').pop()||e.f||'–';return `<tr class="${seen&&e.t>seen?'new':''}"><td class="nw">${esc(stamp(e.t).replace(/(\d\d:\d\d)$/,'$1:'+p2(new Date(e.t).getSeconds())))}</td>${rel?`<td class="nw ago hide-s">${ago(Math.max(0,nowT-e.t))}</td>`:''}<td class="f" title="${esc(e.f)}">${e.f&&e.f!==nm?'<span class="hide-s">'+esc(e.f.slice(0,-nm.length))+'</span>':''}<span style="color:var(--ink)">${esc(nm)}</span></td><td>${esc(e.u||'–')}</td><td class="n">${fmtB(e.b)}</td><td class="hide-s">${esc(e.h||'–')}</td></tr>`}).join('')+'</tbody>':'<tbody><tr><td class="empty">No files received in this range.</td></tr></tbody>';
+  if(lt.length)S.seenT=Math.max(seen,lt[0].t);
+  // quiet spells
+  const span=Math.max(1,maxT-start);
+  $('#qS').textContent=`Stretches with no files received, ${rl}. Pick a row to list them.`;
+  $('#qsum').innerHTML='<thead><tr><th>No files for over</th><th class="n">Times</th><th class="n">Total</th><th class="n">Share of time</th></tr></thead><tbody>'+QT.map(h=>{const g=gaps.filter(q=>q.b-q.a>h*36e5);const tot=g.reduce((s,q)=>s+q.b-q.a,0);    return `<tr data-v="${h}" class="${+S.gap===h?'on':''}" tabindex="0" aria-pressed="${+S.gap===h}"><td>${hrs(h)}</td><td class="n">${nf(g.length)}</td><td class="n">${g.length?dur(tot):'–'}</td><td class="n">${g.length?(tot/span*100).toFixed(tot/span<.1?1:0)+'%':'–'}</td></tr>`}).join('')+'</tbody>';
+  const gh=+S.gap,sel=gaps.filter(q=>q.b-q.a>gh*36e5);
+  sel.sort(S.gapSort==='long'?(x,y)=>(y.b-y.a)-(x.b-x.a):(x,y)=>y.a-x.a);
+  $('#qT').textContent='No files for over '+hrs(gh);
+  const gmax=sel.reduce((m,q)=>Math.max(m,q.b-q.a),1),SHOW=50;
+  $('#gaps').innerHTML=sel.length?'<thead><tr><th>Last file</th><th>Next file</th><th>Quiet for</th></tr></thead><tbody>'+sel.slice(0,SHOW).map(q=>`<tr><td class="nw">${q.lead?'<span class="sample">start of range</span>':esc(stamp(q.a))}</td><td class="nw">${q.tail?(S.live?'<b>still quiet</b>':'<span class="sample">end of log</span>'):esc(stamp(q.b))}</td><td class="nw"><span class="gapbar" style="width:${Math.round(70*(q.b-q.a)/gmax)}px"></span>${dur(q.b-q.a)}</td></tr>`).join('')+'</tbody>':`<tbody><tr><td class="empty">Files never stopped for over ${hrs(gh)} in this range.</td></tr></tbody>`;
+  $('#qMore').textContent=sel.length>SHOW?`Showing ${SHOW} of ${nf(sel.length)}.`:'';
   // users
   const ul=[...users].sort((a,b)=>b[1].n-a[1].n);
   $('#users').innerHTML=ul.length?`<thead><tr><th>Account</th><th class="n">Files</th><th class="n">Data</th><th class="n hide-s">Last file</th></tr></thead><tbody>`+ul.slice(0,12).map(([u,d])=>`<tr><td>${esc(u||'(unknown)')}</td><td class="n">${nf(d.n)}</td><td class="n">${fmtB(d.b)}</td><td class="n hide-s">${esc(hLab(d.t).replace(':00',':'+p2(new Date(d.t).getMinutes())))}</td></tr>`).join('')+'</tbody>':'<tbody><tr><td class="empty">No files received in this range.</td></tr></tbody>';
@@ -340,7 +891,7 @@ function render(){
   S.rows=data;
   $('#buckets').innerHTML=`<thead><tr><th>${g==='h'?'Hour':g==='d'?'Day':'Week'}</th><th class="n">${esc(METRICS[S.metric][1])}</th></tr></thead><tbody>`+data.slice().reverse().map(d=>`<tr><td>${esc(d.l)}</td><td class="n">${nf(d.v)}</td></tr>`).join('')+'</tbody>';
 }
-function clearAll(){['#tiles','#users','#fails','#buckets','#hm','#bigs'].forEach(s=>$(s).innerHTML='');setChart($('#main'),$('#tip0'),[],()=>[]);setChart($('#hod'),$('#tip1'),[],()=>[]);setChart($('#sz'),$('#tip2'),[],()=>[])}
+function clearAll(){['#tiles','#users','#fails','#buckets','#hm','#bigs','#qsum','#gaps','#latest'].forEach(s=>$(s).innerHTML='');$('#qMore').textContent='';setChart($('#main'),$('#tip0'),[],()=>[]);setChart($('#hod'),$('#tip1'),[],()=>[]);setChart($('#sz'),$('#tip2'),[],()=>[])}
 
 // column chart
 function ticks(max){const raw=max/4,p=10**Math.floor(Math.log10(raw||1));const st=[1,2,5,10].map(k=>k*p).find(s=>s>=raw)||p;const out=[];for(let v=0;;v+=st){out.push(v);if(v>=max&&out.length>1)break}return out}
@@ -390,7 +941,9 @@ $('#hm').addEventListener('pointerover',hmShow);$('#hm').addEventListener('focus
 
 // controls
 const seg=(id,key)=>$(id).addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;S[key]=b.dataset.v;try{localStorage.setItem('ftpc-'+key,S[key])}catch(_){}render()});
-seg('#range','range');seg('#gran','gran');seg('#metric','metric');seg('#big','big');
+seg('#range','range');seg('#gran','gran');seg('#metric','metric');seg('#big','big');seg('#gapSort','gapSort');
+const pickGap=e=>{const r=e.target.closest('#qsum tbody tr');if(!r)return;S.gap=r.dataset.v;try{localStorage.setItem('ftpc-gap',S.gap)}catch(_){}render();$(`#qsum tr[data-v="${S.gap}"]`)?.focus()};
+$('#qsum').addEventListener('click',pickGap);$('#qsum').addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();pickGap(e)}});
 $('#copy').addEventListener('click',async()=>{const csv='bucket,count\n'+(S.rows||[]).map(d=>`"${d.l}",${d.v}`).join('\n');try{await navigator.clipboard.writeText(csv);$('#copied').textContent='Copied '+(S.rows||[]).length+' rows.'}catch(e){$('#copied').textContent='Copy was blocked by the browser.'}});
 
 async function readFile(f){
@@ -400,16 +953,17 @@ async function readFile(f){
 async function load(list){
   if(!list.length)return;
   if(S.sample){S.files=[];S.sample=false}
+  S.seenT=0;S.inc=null;S.sim=[];drawUp();
   $('#lede').textContent='Reading '+list.length+' file'+(list.length>1?'s':'')+'…';
   for(const f of list){try{const r=parse(await readFile(f));S.files=S.files.filter(x=>x.name!==f.name);S.files.push({name:f.name,...r})}catch(e){S.files.push({name:f.name,x:[],v:[],lines:0,bad:0})}}
   render();
 }
-$('#pick').addEventListener('change',e=>{load([...e.target.files]);e.target.value=''});
+$('#pick').addEventListener('change',e=>{$('#filesMenu').open=false;load([...e.target.files]);e.target.value=''});
 const dz=$('#drop');
 addEventListener('dragover',e=>{e.preventDefault();dz.classList.add('on')});
 addEventListener('dragleave',e=>{if(!e.relatedTarget)dz.classList.remove('on')});
-addEventListener('drop',e=>{e.preventDefault();dz.classList.remove('on');load([...e.dataTransfer.files])});
-$('#reset').addEventListener('click',()=>{sample();render()});
+addEventListener('drop',e=>{e.preventDefault();dz.classList.remove('on');$('#filesMenu').open=false;load([...e.dataTransfer.files])});
+$('#reset').addEventListener('click',()=>{$('#filesMenu').open=false;sample();render()});
 
 // live: when ftpstream.py serves this page, load the logs on disk, then follow new lines
 const L={since:'',es:null,skew:0,last:0,timer:0,state:'',tick:0,flash:0};
@@ -426,7 +980,7 @@ async function history(){
   const j=await r.json();
   const m=/^(\d+)-(\d+)-(\d+)T(\d+):(\d+):(\d+)$/.exec(j.now||'');
   if(m)L.skew=new Date(+m[1],m[2]-1,+m[3],+m[4],+m[5],+m[6]).getTime()-Date.now();
-  S.sample=false;S.live=true;
+  S.sample=false;S.live=true;S.seenT=0;S.sim=[];
   S.files=j.files.map(f=>({name:f.name,...parse(f.text)}));
   L.since=j.since;L.last=0;
   for(const f of S.files)for(const e of f.x.concat(f.v))if(e.t>L.last)L.last=e.t;
@@ -445,6 +999,7 @@ function connect(){
   if(L.es)L.es.close();
   const es=new EventSource('events?since='+encodeURIComponent(L.since));L.es=es;
   es.onopen=()=>setLive('ok');
+  es.addEventListener('incoming',e=>{try{S.inc={...JSON.parse(e.data),at:Date.now()};drawUp()}catch(_){}});
   es.onmessage=e=>{if(e.lastEventId)L.since=e.lastEventId;try{const d=JSON.parse(e.data);add(d.f,d.l)}catch(_){}};
   es.addEventListener('reset',async()=>{es.close();setLive('down');try{await history();render();connect()}catch(_){setTimeout(()=>es.dispatchEvent(new Event('reset')),5000)}});
   es.onerror=()=>{if(es.readyState!==EventSource.CLOSED)setLive('down');else setTimeout(connect,5000)};  // the browser retries by itself, resuming where it left off
@@ -462,6 +1017,81 @@ async function startup(){
   }
   sample();render();
 }
+
+// uploads in progress: from ftpstream.py --watch (files whose names start with a dot), or made up while the sample shows
+const secs=n=>{n=Math.max(0,Math.round(n));if(n<60)return n+' s';const m=Math.floor(n/60);if(m<60)return m+' min '+(n%60)+' s';return dur(n*1e3)};
+function drawUp(){
+  const I=S.inc,on=!!(I&&I.on);$('#upSec').hidden=!on;const nUp=on?(I.files||[]).length:0;$('#liveTab').innerHTML='Live'+(nUp?` <span class="n">${nUp}</span>`:'');if(on&&S.live)$('#lnote').hidden=true;if(!on)return;
+  const el=(Date.now()-I.at)/1e3,fs=I.files||[];
+  $('#upT').textContent=fs.length?`Uploading now · ${fs.length}`:'Uploading now';
+  $('#upS').textContent=`Files in ${(I.dirs||[]).join(', ')} whose names start with a dot are still arriving. Once a file is renamed it is done and moves to the list below.`+(S.sample?' Made up, like the rest of the sample; here an upload counts as stalled after 30 s without data.':'');
+  const prev=S.upSeen||new Set(),cur=new Set();
+  $('#up').innerHTML=fs.length?`<thead><tr><th>File</th><th class="n">So far</th><th class="n">Speed</th><th class="n hide-s">Seen for</th><th>Status</th></tr></thead><tbody>`+fs.map(f=>{
+    const nm=f.path.split('/').pop(),dir=f.path.slice(0,-nm.length),fin=nm.replace(/^\.+/,'')||nm,k=f.dir+'/'+f.path;cur.add(k);
+    const idle=f.idle+el,st=f.stalled;
+    return `<tr class="${S.upSeen&&!prev.has(k)?'new':''}"><td class="f" title="${esc(f.dir+'/'+f.path)}"><span class="hide-s">${esc(dir)}</span><span style="color:var(--ink)">${esc(fin)}</span></td><td class="n">${fmtB(f.size)}</td><td class="n">${st||!f.rate?'–':fmtB(f.rate)+'/s'}</td><td class="n hide-s">${secs(f.age+el)}</td><td>${st?`<span class="st stall"><i></i>Stalled · no data for ${secs(idle)}</span>`:'<span class="st"><i></i>Uploading</span>'}</td></tr>`}).join('')+'</tbody>':`<tbody><tr><td class="empty">Nothing is uploading right now.</td></tr></tbody>`;
+  S.upSeen=cur;
+}
+document.addEventListener('click',e=>{const m=$('#filesMenu');if(m.open&&!m.contains(e.target))m.open=false});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')$('#filesMenu').open=false});
+{const bar=$('.bar');let c=false;addEventListener('scroll',()=>{const n=scrollY>140;if(n!==c){c=n;bar.classList.toggle('compact',n);if(n)$('#filesMenu').open=false}},{passive:true})}
+// pages: #live shows what is happening now; anything else is the overview
+function setView(){const v=location.hash==='#live'?'live':location.hash==='#splunk'?'splunk':'overview';document.body.dataset.view=v;document.querySelectorAll('.tabs a').forEach(a=>a.setAttribute('aria-current',a.dataset.v===v?'page':'false'));document.title=(v==='live'?'Live · ':v==='splunk'?'Splunk setup · ':'')+'FTP Traffic Charts'}
+addEventListener('hashchange',()=>{setView();if(['#live','#overview','#splunk'].includes(location.hash))scrollTo({top:0,behavior:'instant'})});setView();
+setInterval(()=>{if(document.body.dataset.view==='live'&&(S.live||S.sample))render()},30000);
+// Splunk app: settings fill the files; the download is a tar.gz built here from the files on the page
+{const keys=['TZ','WATCH','EMAIL'];
+ const val=k=>{const v=$('#c'+k).value.trim();return v||$('#c'+k).defaultValue};
+ const fill=()=>{try{keys.forEach(k=>localStorage.setItem('ftpc-sp-'+k,$('#c'+k).value))}catch(_){}document.querySelectorAll('.code[data-tpl]').forEach(c=>{let t=c.dataset.tpl;for(const k of keys)t=t.split('{{'+k+'}}').join(val(k));c.querySelector('pre').textContent=t.replace(/\n$/,'')})};
+ try{keys.forEach(k=>{const v=localStorage.getItem('ftpc-sp-'+k);if(v)$('#c'+k).value=v})}catch(_){}
+ keys.forEach(k=>$('#c'+k).addEventListener('input',fill));fill();
+ const enc=new TextEncoder();
+ const hdr=(name,size,mode,type)=>{const h=new Uint8Array(512),put=(str,off,len)=>{const b=enc.encode(str);h.set(b.subarray(0,len),off)};
+   const oct=(n,len)=>n.toString(8).padStart(len-1,'0')+'\0';
+   put(name,0,100);put(oct(parseInt(mode,8),8),100,8);put(oct(0,8),108,8);put(oct(0,8),116,8);put(oct(size,12),124,12);put(oct(Math.floor(Date.now()/1e3),12),136,12);
+   put('        ',148,8);put(type,156,1);put('ustar\0',257,6);put('00',263,2);put('root',265,32);put('root',297,32);
+   let sum=0;for(const x of h)sum+=x;put(sum.toString(8).padStart(6,'0')+'\0 ',148,8);return h};
+ $('#dlApp').addEventListener('click',async()=>{
+   if(!('CompressionStream' in window)){$('#dlMsg').textContent='This browser cannot build the file; copy the files below instead.';return}
+   const parts=[],dirs=new Set(['ftp_traffic/']);
+   const files=[...document.querySelectorAll('.code[data-path]')].map(c=>({p:'ftp_traffic/'+c.dataset.path,m:c.dataset.mode,b:enc.encode(c.querySelector('pre').textContent+'\n')}));
+   for(const f of files){const seg=f.p.split('/');for(let i=1;i<seg.length;i++)dirs.add(seg.slice(0,i).join('/')+'/')}
+   for(const d of [...dirs].sort())parts.push(hdr(d,0,'755','5'));
+   for(const f of files){parts.push(hdr(f.p,f.b.length,f.m,'0'),f.b);const pad=(512-f.b.length%512)%512;if(pad)parts.push(new Uint8Array(pad))}
+   parts.push(new Uint8Array(1024));
+   const gz=await new Response(new Blob(parts).stream().pipeThrough(new CompressionStream('gzip'))).blob();
+   const a=document.createElement('a');a.href=URL.createObjectURL(gz);a.download='ftp_traffic.spl';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),5e3);
+   $('#dlMsg').textContent=`Downloaded: ${files.length} files, ${(gz.size/1024).toFixed(1)} KB.`;
+ })}
+document.querySelectorAll('.code').forEach(c=>c.querySelector('.cp').addEventListener('click',async e=>{const b=e.currentTarget;try{await navigator.clipboard.writeText(c.querySelector('pre').textContent);b.textContent='Copied'}catch(_){b.textContent='Blocked'}setTimeout(()=>b.textContent='Copy',1500)}));
+// menu bar: mark the section in view
+{const links=[...document.querySelectorAll('#nav a')],vis=new Map();
+ const io=new IntersectionObserver(es=>{for(const e of es)vis.set(e.target.id,e.isIntersecting);const cur=links.find(a=>vis.get(a.getAttribute('href').slice(1)));links.forEach(a=>a.setAttribute('aria-current',a===cur))},{rootMargin:'-70px 0px -55% 0px'});
+ links.forEach(a=>{const t=document.querySelector(a.getAttribute('href'));t&&io.observe(t)})}
+setInterval(()=>{if(S.sample&&!S.live)simTick();else drawUp()},1000);
+
+// sample: made-up uploads that grow, then land as received files; a new one starts every 20–50 s
+const SIMW=[['acme_edi','203.0.113.24','inbound',d=>`orders_${d.getMonth()+1}${p2(d.getDate())}_${Math.floor(Math.random()*40)}.edi`,[4e3,9e4]],
+  ['warehouse','198.51.100.7','stock',d=>`count_${p2(d.getHours())}_${Math.floor(Math.random()*9)}.csv`,[800,2e4]],
+  ['scanner01','10.20.1.15','scans',()=>`scan_${10000+Math.floor(Math.random()*9e4)}.pdf`,[2e5,3e6]],
+  ['partner_ftp','192.0.2.88','partner',()=>`batch_${Math.floor(Math.random()*60)}.xml`,[1e4,4e5]]];
+function simStart(){
+  const r=Math.random,w=SIMW[Math.floor(r()*SIMW.length)],d=new Date(),target=w[4][0]+r()*(w[4][1]-w[4][0]);
+  S.sim.push({w,name:w[3](d),target,size:0,rate:Math.min(target/(4+r()*4),4e4+r()*16e4),start:Date.now(),last:Date.now(),stallAt:r()<.12?target*(.2+r()*.6):Infinity});
+}
+function simTick(){
+  const now=Date.now();let landed=false;
+  S.sim=S.sim.filter(u=>{
+    if(u.size<u.stallAt){u.size=Math.min(u.target,u.size+u.rate*(.6+Math.random()*.8));u.last=now}
+    if(u.size>=u.target){const x=S.files.find(f=>f.x.length);if(x){x.x.push({t:now,k:'in',u:u.w[0],h:u.w[1],b:Math.round(u.target),f:`/${u.w[2]}/${u.name}`});x.lines++;landed=true}return false}
+    return now-u.last<150e3;  // a stalled made-up upload gives up after 2½ minutes
+  });
+  if(now>=S.simNext){simStart();S.simNext=now+20e3+Math.random()*30e3}
+  S.inc={on:true,dirs:['/srv/ftp'],at:now,files:S.sim.map(u=>{const idle=(now-u.last)/1e3;return {dir:'/srv/ftp',path:`${u.w[2]}/.${u.name}`,size:Math.round(u.size),rate:Math.round(u.size<u.stallAt?u.rate:0),age:(now-u.start)/1e3,idle,stalled:idle>30}})};
+  if(landed)render();
+  drawUp();
+}
+function trickle(){S.sim=[];S.upSeen=null;simStart();S.simNext=Date.now()+8e3;simTick()}
 
 // sample: 60 days of a made-up server, written as real log lines and parsed like your files
 function sample(){
@@ -484,7 +1114,7 @@ function sample(){
     if(rnd()<.3)V.push([at(ri(0,4),ri(0,59)),`${ds(at(ri(0,4),ri(0,59)))} [pid ${ri(1000,9999)}] [admin] FAIL LOGIN: Client "::ffff:45.${ri(1,250)}.${ri(1,250)}.${ri(1,250)}"`]);
   }
   const txt=a=>a.sort((p,q)=>p[0]-q[0]).map(r=>r[1]).join('\n');
-  S.files=[{name:'xferlog (sample)',...parse(txt(X))},{name:'vsftpd.log (sample)',...parse(txt(V))}];S.sample=true;
+  S.files=[{name:'xferlog (sample)',...parse(txt(X))},{name:'vsftpd.log (sample)',...parse(txt(V))}];S.sample=true;S.seenT=0;trickle();
 }
 startup();
 }

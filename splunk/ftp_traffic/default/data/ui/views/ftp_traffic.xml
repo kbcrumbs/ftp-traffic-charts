@@ -1,0 +1,162 @@
+<form version="1.1" theme="light">
+  <label>FTP traffic</label>
+  <fieldset submitButton="false">
+    <input type="time" token="t">
+      <label>Range</label>
+      <default><earliest>-30d@d</earliest><latest>now</latest></default>
+    </input>
+    <input type="dropdown" token="gap">
+      <label>Quiet for over</label>
+      <choice value="3600">1 hour</choice><choice value="7200">2 hours</choice>
+      <choice value="10800">3 hours</choice><choice value="21600">6 hours</choice>
+      <choice value="43200">12 hours</choice><choice value="86400">24 hours</choice>
+      <default>3600</default>
+    </input>
+  </fieldset>
+
+  <row>
+    <panel><title>Uploading now</title>
+      <table>
+        <search>
+          <query><![CDATA[index=ftp sourcetype=ftp:inprogress earliest=-2m
+| stats earliest(_time) as t0 earliest(size) as s0 latest(_time) as seen latest(size) as size latest(mtime) as mtime by path
+| where seen > now()-25
+| eval file=replace(path,"^(.*/)\.","\1"), so_far=round(size/1024,1)." KB", speed=round((size-s0)/max(seen-t0,1)/1024,1)." KB/s", status=if(now()-mtime>300,"STALLED","uploading")
+| table file so_far speed status]]></query>
+          <refresh>10s</refresh><refreshType>delay</refreshType>
+        </search>
+        <option name="drilldown">none</option>
+      </table>
+    </panel>
+    <panel><title>Last file received</title>
+      <single>
+        <search>
+          <query><![CDATA[index=ftp sourcetype=ftp:xferlog direction=i status=c earliest=-30d
+| stats max(_time) as last | eval ago=tostring(now()-last,"duration") | fields ago]]></query>
+          <refresh>30s</refresh><refreshType>delay</refreshType>
+        </search>
+      </single>
+    </panel>
+    <panel><title>Files today</title>
+      <single>
+        <search>
+          <query><![CDATA[index=ftp sourcetype=ftp:xferlog direction=i status=c earliest=@d | stats count]]></query>
+          <refresh>30s</refresh><refreshType>delay</refreshType>
+        </search>
+      </single>
+    </panel>
+  </row>
+
+  <row>
+    <panel><title>Latest files received</title>
+      <table>
+        <search>
+          <query><![CDATA[index=ftp sourcetype=ftp:xferlog direction=i status=c earliest=-7d
+| head 50 | eval size=round(bytes/1024,1)." KB" | table _time file user size src_ip]]></query>
+          <refresh>30s</refresh><refreshType>delay</refreshType>
+        </search>
+        <option name="drilldown">none</option><option name="count">10</option>
+      </table>
+    </panel>
+  </row>
+
+  <row>
+    <panel><title>Files received</title>
+      <chart>
+        <search>
+          <query><![CDATA[index=ftp sourcetype=ftp:xferlog direction=i status=c | timechart count]]></query>
+          <earliest>$t.earliest$</earliest><latest>$t.latest$</latest>
+        </search>
+        <option name="charting.chart">column</option>
+        <option name="charting.legend.placement">none</option>
+      </chart>
+    </panel>
+  </row>
+
+  <row>
+    <panel><title>Time of day</title>
+      <chart>
+        <search>
+          <query><![CDATA[index=ftp sourcetype=ftp:xferlog direction=i status=c
+| eval hour=strftime(_time,"%H") | stats count by hour | sort hour]]></query>
+          <earliest>$t.earliest$</earliest><latest>$t.latest$</latest>
+        </search>
+        <option name="charting.chart">column</option>
+        <option name="charting.legend.placement">none</option>
+      </chart>
+    </panel>
+    <panel><title>Weekday by hour</title>
+      <table>
+        <search>
+          <query><![CDATA[index=ftp sourcetype=ftp:xferlog direction=i status=c
+| eval day=strftime(_time,"%u %a"), hour=strftime(_time,"%H")
+| chart count over day by hour limit=0 | fillnull value=0]]></query>
+          <earliest>$t.earliest$</earliest><latest>$t.latest$</latest>
+        </search>
+        <option name="drilldown">none</option>
+        <format type="color">
+          <colorPalette type="minMidMax" minColor="#FFFFFF" maxColor="#1D2BD8"></colorPalette>
+          <scale type="minMidMax"></scale>
+        </format>
+      </table>
+    </panel>
+  </row>
+
+  <row>
+    <panel><title>Quiet spells</title>
+      <table>
+        <search>
+          <query><![CDATA[index=ftp sourcetype=ftp:xferlog direction=i status=c
+| sort 0 _time
+| streamstats current=f last(_time) as prev
+| eval gap=_time-prev
+| stats count(eval(gap>3600)) as "over 1 h" count(eval(gap>7200)) as "over 2 h" count(eval(gap>10800)) as "over 3 h" count(eval(gap>21600)) as "over 6 h" count(eval(gap>43200)) as "over 12 h" count(eval(gap>86400)) as "over 24 h" max(gap) as longest
+| eval longest=tostring(longest,"duration")]]></query>
+          <earliest>$t.earliest$</earliest><latest>$t.latest$</latest>
+        </search>
+        <option name="drilldown">none</option>
+      </table>
+    </panel>
+    <panel><title>No files for over the chosen time</title>
+      <table>
+        <search>
+          <query><![CDATA[index=ftp sourcetype=ftp:xferlog direction=i status=c
+| sort 0 _time
+| streamstats current=f last(_time) as prev
+| eval gap=_time-prev
+| where gap>$gap$
+| eval last_file=strftime(prev,"%b %d %H:%M"), next_file=strftime(_time,"%b %d %H:%M"), quiet_for=tostring(gap,"duration")
+| sort - _time | table last_file next_file quiet_for]]></query>
+          <earliest>$t.earliest$</earliest><latest>$t.latest$</latest>
+        </search>
+        <option name="drilldown">none</option>
+      </table>
+    </panel>
+  </row>
+
+  <row>
+    <panel><title>Accounts</title>
+      <table>
+        <search>
+          <query><![CDATA[index=ftp sourcetype=ftp:xferlog direction=i status=c
+| stats count as files sum(bytes) as bytes max(_time) as last by user
+| eval data=round(bytes/1048576,1)." MB", last=strftime(last,"%b %d %H:%M")
+| sort - files | table user files data last]]></query>
+          <earliest>$t.earliest$</earliest><latest>$t.latest$</latest>
+        </search>
+        <option name="drilldown">none</option>
+      </table>
+    </panel>
+    <panel><title>Latest failures</title>
+      <table>
+        <search>
+          <query><![CDATA[index=ftp (sourcetype=ftp:xferlog direction=i status=i) OR (sourcetype=ftp:vsftpd result=FAIL action IN (UPLOAD, LOGIN))
+| eval what=if(action=="LOGIN","Login","Upload")
+| head 20 | table _time what user src_ip file]]></query>
+          <earliest>$t.earliest$</earliest><latest>$t.latest$</latest>
+        </search>
+        <option name="drilldown">none</option>
+      </table>
+    </panel>
+  </row>
+</form>
