@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>FTP Traffic Charts</title>
-<meta name="claude:search" content="A log viewer that charts FTP files received per hour, per day and per week from xferlog and vsftpd log files, live from the server or dropped into the page. It shows column charts, an hour-by-weekday heatmap, busiest times, failed uploads and logins, and a table of accounts. Works like a small server traffic dashboard.">
+<meta name="claude:search" content="A log viewer that charts FTP files received per hour, per day and per week from xferlog and vsftpd log files, live from the server or dropped into the page. It shows column charts, an hour-by-weekday heatmap, busiest times, failed uploads and logins, file sizes with large files over 1 GB, and a table of accounts. Works like a small server traffic dashboard.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Spectral:wght@500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
@@ -52,7 +52,7 @@ button:focus-visible,.filebtn:focus-within,svg:focus-visible,.hm i:focus-visible
 .filters>div{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .flab{font-size:13px;color:var(--mut);margin-right:6px}
 .sample{font-size:13px;color:var(--mut)}
-.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(9.5em,1fr));gap:0;border-top:1px solid var(--line);border-bottom:1px solid var(--line);margin-top:22px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(8.5em,1fr));gap:0;border-top:1px solid var(--line);border-bottom:1px solid var(--line);margin-top:22px}
 .tile{padding:14px 16px 14px 0}
 .tile+.tile{padding-left:16px;border-left:1px solid var(--line)}
 .tile span{display:block;font-size:13px;color:var(--mut)}
@@ -146,6 +146,19 @@ pre{overflow-x:auto;background:var(--panel);padding:12px;border-radius:8px}
 
 <section class="band two" style="padding-top:8px">
   <div>
+    <h2>File sizes</h2>
+    <p class="sub" id="szS">How many files fell in each size range.</p>
+    <div class="fig sm"><svg id="sz" tabindex="0" role="img" aria-label="Files by size"></svg><div class="tip" id="tip2"></div></div>
+  </div>
+  <div>
+    <div class="head"><div><h2 id="bigT">Large files</h2><p class="sub" id="bigS"></p></div>
+      <span class="seg" id="big"><button data-v="104857600">Over 100 MB</button><button data-v="1073741824">Over 1 GB</button><button data-v="10737418240">Over 10 GB</button></span></div>
+    <div class="scroll" style="max-height:420px;overflow-y:auto"><table id="bigs"></table></div>
+  </div>
+</section>
+
+<section class="band two" style="padding-top:8px">
+  <div>
     <h2>Accounts</h2>
     <p class="sub">Who sent files in this range.</p>
     <div class="scroll"><table id="users"></table></div>
@@ -216,8 +229,10 @@ function parse(text){
   return {x,v,lines,bad};
 }
 
-const S={files:[],sample:true,live:false,range:'30',metric:'in',gran:'d'};
-try{const r=localStorage.getItem('ftpc-range');if(r)S.range=r;const g=localStorage.getItem('ftpc-gran');if(g)S.gran=g}catch(e){}
+const S={files:[],sample:true,live:false,range:'30',metric:'in',gran:'d',big:'1073741824'};
+try{for(const k of ['range','gran','big']){const v=localStorage.getItem('ftpc-'+k);if(v)S[k]=v}}catch(e){}
+const BIGL={'104857600':'100 MB','1073741824':'1 GB','10737418240':'10 GB'};
+const KB=1024,SZB=[[0,'<1 KB'],[KB,'1–10 KB'],[10*KB,'10–100 KB'],[100*KB,'100 KB–1 MB'],[KB**2,'1–10 MB'],[10*KB**2,'10–100 MB'],[100*KB**2,'100 MB–1 GB'],[KB**3,'1–10 GB'],[10*KB**3,'10 GB+']];
 
 function events(){
   const X=S.files.flatMap(f=>f.x),V=S.files.flatMap(f=>f.v);
@@ -234,7 +249,7 @@ const METRICS={in:['Received','Files received','files'],out:['Sent','Files sent'
 function render(){
   const E=events();
   const all=[E.in,E.out,E.inFail,E.loginFail];
-  ['range','gran'].forEach(id=>document.querySelectorAll('#'+id+' button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===S[id])));
+  ['range','gran','big'].forEach(id=>document.querySelectorAll('#'+id+' button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===S[id])));
   const avail=Object.keys(METRICS).filter(k=>k==='in'||E[k].length);
   if(!avail.includes(S.metric))S.metric='in';
   $('#metric').innerHTML=avail.map(k=>`<button data-v="${k}" aria-pressed="${k===S.metric}">${METRICS[k][0]}</button>`).join('');
@@ -261,6 +276,12 @@ function render(){
   const users=new Map();
   for(const e of rec){const u=users.get(e.u)||{n:0,b:0,t:0};u.n++;u.b+=e.b;u.t=Math.max(u.t,e.t);users.set(e.u,u)}
   const zeroDays=days-byDay.size;
+  // sizes: files sent when counting sent files, otherwise files received
+  const SZ=S.metric==='out'?cur:rec,szWhat=S.metric==='out'?'sent':'received';
+  const sizes=SZ.map(e=>e.b).sort((a,b)=>a-b);let szSum=0;for(const b of sizes)szSum+=b;
+  const avg=sizes.length?szSum/sizes.length:0,med=sizes.length?(sizes.length%2?sizes[sizes.length>>1]:(sizes[sizes.length/2-1]+sizes[sizes.length/2])/2):0;
+  if(!BIGL[S.big])S.big='1073741824';
+  const bigMin=+S.big,bigs=SZ.filter(e=>e.b>=bigMin);let bigSum=0;for(const e of bigs)bigSum+=e.b;
   // headline
   const rl=dLab(start)+' to '+dLab(maxT);
   if(rec.length){
@@ -273,6 +294,8 @@ function render(){
     ['Busiest hour',rec.length?p2(bh)+':00':'–',rec.length?nf(rh[bh])+' files in total':''],
     ['Busiest day',bd?dLab(bd[0]):'–',bd?nf(bd[1])+' files':''],
     ['Data received',fmtB(rec.reduce((s,e)=>s+e.b,0)),''],
+    ['Average file size',sizes.length?fmtB(avg):'–',sizes.length?'median '+fmtB(med):''],
+    ['Over '+BIGL[S.big],nf(bigs.length),bigs.length?fmtB(bigSum)+' in total':'files '+szWhat],
     ['Failed uploads',nf(fails.length),rec.length+fails.length?((fails.length/(rec.length+fails.length))*100).toFixed(1)+'% of attempts':'']
   ];
   $('#tiles').innerHTML=tiles.map(t=>`<div class="tile"><span>${t[0]}</span><b class="${t[0]==='Failed uploads'&&fails.length?'flag':''}">${esc(t[1])}</b><small>${esc(t[2])}</small></div>`).join('');
@@ -286,6 +309,19 @@ function render(){
   $('#mainS').textContent=`${nf(cur.length)} ${unit}, ${rl}. Peak ${nf(peak.v)} on ${peak.l}.`+(g==='w'&&data.length?' First and last weeks may be partial.':'')+(S.live?(g==='w'?' This week':g==='d'?' Today':' This hour')+' is still filling.':'');
   setChart($('#main'),$('#tip0'),data,d=>[nf(d.v)+' '+unit,d.l]);
   setChart($('#hod'),$('#tip1'),hod.map((v,i)=>({v,l:p2(i)+':00'})),d=>[nf(d.v)+' '+unit,`${d.l} to ${d.l.slice(0,2)}:59 · ${(d.v/days).toFixed(1)} a day`]);
+  // size histogram, trimmed to the ranges that have files
+  const hist=SZB.map(([lo,l])=>({v:0,l,lo}));
+  for(const b of sizes){let i=SZB.length-1;while(i>0&&b<SZB[i][0])i--;hist[i].v++}
+  let a0=hist.findIndex(d=>d.v),a1=hist.length-1-[...hist].reverse().findIndex(d=>d.v);
+  const hs=a0<0?[]:hist.slice(a0,a1+1);
+  setChart($('#sz'),$('#tip2'),hs,d=>[nf(d.v)+(d.v===1?' file':' files'),`${d.l} · ${sizes.length?(100*d.v/sizes.length).toFixed(1):0}% of files ${szWhat}`]);
+  $('#szS').textContent=sizes.length?`${nf(sizes.length)} file${sizes.length===1?'':'s'} ${szWhat}, ${rl}. Average ${fmtB(avg)}, median ${fmtB(med)}, largest ${fmtB(sizes[sizes.length-1])}.`:`No files ${szWhat} in this range.`;
+  // large files
+  const bl=bigs.slice().sort((a,b)=>b.t-a.t);
+  const big1=bigs.reduce((a,e)=>!a||e.b>a.b?e:a,null);
+  $('#bigT').textContent='Files over '+BIGL[S.big];
+  $('#bigS').textContent=bigs.length?`${nf(bigs.length)} file${bigs.length===1?'':'s'} ${szWhat}, ${fmtB(bigSum)} in all, ${rl}. Newest first.`:`None ${szWhat} ${rl}.`;
+  $('#bigs').innerHTML=bl.length?`<thead><tr><th>When</th><th>Account</th><th class="n">Size</th><th>File</th></tr></thead><tbody>`+bl.slice(0,50).map(e=>{const d=new Date(e.t);return `<tr><td class="nw">${dLab(e.t)} ${p2(d.getHours())}:${p2(d.getMinutes())}</td><td>${esc(e.u||'–')}</td><td class="n${e===big1?' flag':''}">${fmtB(e.b)}</td><td class="f">${esc(e.f)}</td></tr>`}).join('')+(bl.length>50?`<tr><td colspan="4" class="empty">and ${nf(bl.length-50)} more</td></tr>`:'')+'</tbody>':`<tbody><tr><td class="empty">No files over ${BIGL[S.big]} in this range.</td></tr></tbody>`;
   $('#hodS').textContent=`Total ${METRICS[S.metric][1].toLowerCase()} in each hour of the day, ${rl}.`;
   // heatmap
   const hmax=Math.max(1,...grid.flat());$('#hmMax').textContent=nf(hmax);
@@ -304,7 +340,7 @@ function render(){
   S.rows=data;
   $('#buckets').innerHTML=`<thead><tr><th>${g==='h'?'Hour':g==='d'?'Day':'Week'}</th><th class="n">${esc(METRICS[S.metric][1])}</th></tr></thead><tbody>`+data.slice().reverse().map(d=>`<tr><td>${esc(d.l)}</td><td class="n">${nf(d.v)}</td></tr>`).join('')+'</tbody>';
 }
-function clearAll(){['#tiles','#users','#fails','#buckets','#hm'].forEach(s=>$(s).innerHTML='');setChart($('#main'),$('#tip0'),[],()=>[]);setChart($('#hod'),$('#tip1'),[],()=>[])}
+function clearAll(){['#tiles','#users','#fails','#buckets','#hm','#bigs'].forEach(s=>$(s).innerHTML='');setChart($('#main'),$('#tip0'),[],()=>[]);setChart($('#hod'),$('#tip1'),[],()=>[]);setChart($('#sz'),$('#tip2'),[],()=>[])}
 
 // column chart
 function ticks(max){const raw=max/4,p=10**Math.floor(Math.log10(raw||1));const st=[1,2,5,10].map(k=>k*p).find(s=>s>=raw)||p;const out=[];for(let v=0;;v+=st){out.push(v);if(v>=max&&out.length>1)break}return out}
@@ -339,7 +375,7 @@ function show(s,i){
   D.tip.style.left=Math.max(70,Math.min(G.W-70,x))+'px';D.tip.style.top=Math.max(40,G.y(d.v)-8)+'px';D.tip.style.opacity=1;
 }
 function hide(s){s._i=-1;if(s._d)s._d.tip.style.opacity=0;s.querySelectorAll('.bar').forEach(b=>b.style.opacity=1);const xh=s.querySelector('#xh');if(xh)xh.setAttribute('opacity',0)}
-for(const s of [$('#main'),$('#hod')]){
+for(const s of [$('#main'),$('#hod'),$('#sz')]){
   s._i=-1;
   s.addEventListener('pointermove',e=>{const G=s._g;if(!G)return;const r=s.getBoundingClientRect();show(s,Math.floor((e.clientX-r.left-G.m.l)/G.bw))});
   s.addEventListener('pointerleave',()=>hide(s));s.addEventListener('blur',()=>hide(s));
@@ -354,7 +390,7 @@ $('#hm').addEventListener('pointerover',hmShow);$('#hm').addEventListener('focus
 
 // controls
 const seg=(id,key)=>$(id).addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;S[key]=b.dataset.v;try{localStorage.setItem('ftpc-'+key,S[key])}catch(_){}render()});
-seg('#range','range');seg('#gran','gran');seg('#metric','metric');
+seg('#range','range');seg('#gran','gran');seg('#metric','metric');seg('#big','big');
 $('#copy').addEventListener('click',async()=>{const csv='bucket,count\n'+(S.rows||[]).map(d=>`"${d.l}",${d.v}`).join('\n');try{await navigator.clipboard.writeText(csv);$('#copied').textContent='Copied '+(S.rows||[]).length+' rows.'}catch(e){$('#copied').textContent='Copy was blocked by the browser.'}});
 
 async function readFile(f){
@@ -431,7 +467,7 @@ async function startup(){
 function sample(){
   let seed=20261209;const rnd=()=>(seed=seed*16807%2147483647)/2147483647;const ri=(a,b)=>a+Math.floor(rnd()*(b-a+1));
   const now=Date.now(),X=[],V=[],ds=t=>{const d=new Date(t);return `${DOWS[d.getDay()]} ${MONS[d.getMonth()]} ${String(d.getDate()).padStart(2,' ')} ${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())} ${d.getFullYear()}`};
-  const hosts={acme_edi:'203.0.113.24',warehouse:'198.51.100.7',scanner01:'10.20.1.15',partner_ftp:'192.0.2.88'};
+  const hosts={acme_edi:'203.0.113.24',warehouse:'198.51.100.7',scanner01:'10.20.1.15',partner_ftp:'192.0.2.88',backup_srv:'10.20.1.40'};
   const put=(t,u,dir,file,size,fail)=>{if(t>now)return;const h=hosts[u];X.push([t,`${ds(t)} ${ri(1,9)} ${h} ${size} ${file} b _ ${dir} r ${u} ftp 0 * ${fail?'i':'c'}`]);
     if(dir==='i')V.push([t,`${ds(t)} [pid ${ri(1000,9999)}] [${u}] ${fail?'FAIL':'OK'} UPLOAD: Client "::ffff:${h}", "${file}", ${fail?ri(0,size):size} bytes, ${(rnd()*900+50).toFixed(2)}Kbyte/sec`]);
     else V.push([t,`${ds(t)} [pid ${ri(1000,9999)}] [${u}] OK DOWNLOAD: Client "::ffff:${h}", "${file}", ${size} bytes, ${(rnd()*900+50).toFixed(2)}Kbyte/sec`])};
@@ -443,6 +479,7 @@ function sample(){
       for(let k=ri(2,6);k--;)put(at(ri(13,15),ri(0,59)),'scanner01','i',`/scans/scan_${ri(1e4,99999)}.pdf`,ri(2e5,3e6),rnd()<.03)}
     for(let h=8;h<=18;h++)for(let k=ri(0,wd%6?3:1);k--;)put(at(h,ri(0,59)),'warehouse','i',`/stock/count_${p2(h)}_${k}.csv`,ri(800,2e4),rnd()<.01);
     if(wd===1)for(let k=ri(20,38);k--;)put(at(ri(9,10),ri(0,59)),'partner_ftp','i',`/partner/batch_${k}.xml`,ri(1e4,4e5),rnd()<.02);
+    if(rnd()<.85)put(at(2,ri(0,40)),'backup_srv','i',`/backups/db_${d.getFullYear()}${p2(d.getMonth()+1)}${p2(d.getDate())}.tar.gz`,ri(6e8,2.6e9),rnd()<.04);
     for(let k=ri(1,4);k--;)put(at(ri(7,17),ri(0,59)),'warehouse','o',`/outbound/picklist_${k}.csv`,ri(2e3,9e3),false);
     if(rnd()<.3)V.push([at(ri(0,4),ri(0,59)),`${ds(at(ri(0,4),ri(0,59)))} [pid ${ri(1000,9999)}] [admin] FAIL LOGIN: Client "::ffff:45.${ri(1,250)}.${ri(1,250)}.${ri(1,250)}"`]);
   }
