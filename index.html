@@ -1,0 +1,456 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FTP Traffic Charts</title>
+<meta name="claude:search" content="A log viewer that charts FTP files received per hour, per day and per week from xferlog and vsftpd log files, live from the server or dropped into the page. It shows column charts, an hour-by-weekday heatmap, busiest times, failed uploads and logins, and a table of accounts. Works like a small server traffic dashboard.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Spectral:wght@500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a precise ops report, finding first
+   IDEA the printed traffic sheet a sysadmin pins up: counts by hour, day and week
+   PICTURE one wide column chart of files received, switchable hour / day / week, plus a weekday x hour heatmap
+   COLOUR white ground, ink #14110f, ultramarine #1d2bd8 for marks, cool grey for chrome; night #0d0e18
+   TYPE Spectral for the finding, Inter for everything else
+   LAYOUT title + drop zone across the top, filters, figures row, the big chart full width, then pattern charts side by side; phone stacks */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0d0e18);--ink:light-dark(#14110f,#ececf3);--mut:light-dark(#62626e,#a0a0b4);--acc:light-dark(#1d2bd8,#8590ff);--line:light-dark(#e6e6ee,#24263a);--axis:light-dark(#c4c4cf,#3b3e55);--panel:light-dark(#f5f5fa,#141626);--bad:#dc3c3d;--good:light-dark(#0f8a4b,#3fcf86);--cell0:light-dark(#f1f1f7,#171a2c)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(24px,3.5vw,48px) max(5vw,16px);max-width:1340px;margin:0 auto}
+h1{font:600 clamp(30px,4.2vw,46px)/1.05 Spectral,Georgia,serif;letter-spacing:-.02em;margin:0 0 10px;text-wrap:balance}
+h2{font-size:18px;font-weight:600;margin:0 0 4px}
+h3{font-size:15px;font-weight:600;margin:14px 0 4px}
+.sub{color:var(--mut);margin:0;max-width:62ch}
+.top{display:grid;grid-template-columns:minmax(0,1fr) minmax(260px,360px);gap:28px;align-items:start}
+.drop{border:1.5px dashed var(--axis);border-radius:10px;padding:16px;background:var(--panel);transition:border-color .15s,background .15s}
+.drop.on{border-color:var(--acc);background:color-mix(in oklab,var(--acc) 8%,var(--panel))}
+.drop p{margin:0 0 10px;font-size:14px;color:var(--mut)}
+.drop strong{color:var(--ink)}
+.live{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--mut);margin:0 0 10px}
+.live[hidden]{display:none}
+.live b{color:var(--ink);font-weight:600}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--good);flex:none}
+.live.down .dot{background:var(--bad)}
+@media(prefers-reduced-motion:no-preference){.live.ok .dot{animation:pulse 2s ease-in-out infinite}.live.flash .dot{animation:none;box-shadow:0 0 0 5px color-mix(in oklab,var(--good) 30%,transparent)}}
+@keyframes pulse{50%{opacity:.35}}
+.chips{display:flex;flex-direction:column;gap:4px;margin-top:10px;font-size:13px;max-height:9.5em;overflow-y:auto}
+.chip{display:flex;justify-content:space-between;gap:10px;color:var(--mut)}
+.chip b{color:var(--ink);font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.btns{display:flex;gap:8px;flex-wrap:wrap}
+button,.filebtn{font:500 15px Inter,system-ui,sans-serif;min-height:44px;padding:0 16px;border-radius:8px;border:1px solid var(--axis);background:var(--bg);color:var(--ink);cursor:pointer;display:inline-flex;align-items:center}
+button:hover,.filebtn:hover{border-color:var(--acc)}
+button:focus-visible,.filebtn:focus-within,svg:focus-visible,.hm i:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.filebtn{background:var(--acc);border-color:var(--acc);color:#fff}
+.filebtn input{position:absolute;opacity:0;width:1px;height:1px}
+.filters{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:center;padding-top:0;padding-bottom:0}
+.seg{display:inline-flex;border:1px solid var(--axis);border-radius:9px;padding:3px;gap:2px;flex-wrap:wrap}
+.seg button{border:0;min-height:38px;padding:0 13px;border-radius:6px;font-size:14px;background:transparent}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.filters>div{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.flab{font-size:13px;color:var(--mut);margin-right:6px}
+.sample{font-size:13px;color:var(--mut)}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(9.5em,1fr));gap:0;border-top:1px solid var(--line);border-bottom:1px solid var(--line);margin-top:22px}
+.tile{padding:14px 16px 14px 0}
+.tile+.tile{padding-left:16px;border-left:1px solid var(--line)}
+.tile span{display:block;font-size:13px;color:var(--mut)}
+.tile b{display:block;font-size:clamp(22px,2.6vw,30px);font-weight:600;line-height:1.2;white-space:nowrap}
+.tile small{font-size:13px;color:var(--mut);white-space:nowrap}
+.card{padding-top:8px}
+.head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:end;gap:10px;margin-bottom:8px}
+.fig{position:relative;min-height:340px}
+.fig.sm{min-height:250px}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+svg text{font:13px Inter,system-ui,sans-serif;fill:var(--mut)}
+.tip{position:absolute;pointer-events:none;background:var(--ink);color:var(--bg);padding:7px 10px;border-radius:7px;font-size:13px;line-height:1.35;white-space:nowrap;opacity:0;transform:translate(-50%,-100%);z-index:2}
+.tip b{display:block;font-size:16px}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:40px}
+.hm{display:grid;grid-template-columns:2.6em repeat(24,minmax(0,1fr));gap:2px;font-size:12px;color:var(--mut);margin-top:12px}
+.hm i{display:block;aspect-ratio:1/1.15;border-radius:3px;background:var(--cell0)}
+.hm i:hover{outline:1.5px solid var(--ink)}
+.hm span{align-self:center}
+.hm .hx{text-align:center;font-size:12px}
+.read{font-size:14px;color:var(--mut);min-height:1.6em;margin:8px 0 0}
+.read b{color:var(--ink)}
+.scale{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--mut);margin-top:6px}
+.scale i{width:120px;height:8px;border-radius:4px;background:linear-gradient(90deg,var(--cell0),var(--acc))}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th{font-weight:500;color:var(--mut);text-align:left;border-bottom:1px solid var(--axis);padding:8px 10px 8px 0}
+td{border-bottom:1px solid var(--line);padding:8px 10px 8px 0;vertical-align:top}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+td.f{overflow-wrap:anywhere;color:var(--mut)}
+.nw{white-space:nowrap}
+.flag{color:var(--bad);font-weight:600}
+details{border-top:1px solid var(--line);padding:12px 0}
+summary{cursor:pointer;font-weight:500;min-height:32px}
+code,pre{font:13px ui-monospace,Menlo,monospace}
+pre{overflow-x:auto;background:var(--panel);padding:12px;border-radius:8px}
+.empty{color:var(--mut);font-size:14px;padding:14px 0}
+@media(max-width:860px){.top,.two{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.tile+.tile{border-left:0;padding-left:0}.tile{border-bottom:1px solid var(--line)}.tiles{border-bottom:0}.fig{min-height:280px}.hm{font-size:10px;gap:1px}table{font-size:13px}th,td{padding:6px 6px 6px 0}.hide-s{display:none}}
+@media(prefers-reduced-motion:no-preference){.bar{transition:opacity .15s}}
+</style>
+</head>
+<body>
+<header class="band top">
+  <div>
+    <h1 id="title">FTP traffic</h1>
+    <p class="sub" id="lede">Reading logs…</p>
+  </div>
+  <div class="drop" id="drop">
+    <p class="live" id="live" hidden role="status"><span class="dot"></span><span id="liveTxt"></span></p>
+    <p id="dropMsg"><strong>Drop xferlog and your FTP log here.</strong> vsftpd, ProFTPD and Pure-FTPd xferlogs, vsftpd.log, and rotated .gz files. Everything stays in this browser.</p>
+    <div class="btns">
+      <label class="filebtn">Choose files<input type="file" id="pick" multiple></label>
+      <button id="reset" type="button">Show sample</button>
+    </div>
+    <div class="chips" id="chips"></div>
+  </div>
+</header>
+
+<section class="band filters" style="padding-top:0;padding-bottom:0">
+  <div><span class="flab">Range</span><span class="seg" id="range"><button data-v="7">7 days</button><button data-v="30">30 days</button><button data-v="90">90 days</button><button data-v="all">All</button></span></div>
+  <div><span class="flab">Count</span><span class="seg" id="metric"></span></div>
+  <span class="sample" id="samplenote">Sample data: 60 days of a made-up server. Drop your own logs to replace it.</span>
+</section>
+
+<section class="band" style="padding-top:0">
+  <div class="tiles" id="tiles"></div>
+</section>
+
+<section class="band card" style="padding-top:0">
+  <div class="head">
+    <div><h2 id="mainT">Files received</h2><p class="sub" id="mainS"></p></div>
+    <span class="seg" id="gran"><button data-v="h">Per hour</button><button data-v="d">Per day</button><button data-v="w">Per week</button></span>
+  </div>
+  <div class="fig"><svg id="main" tabindex="0" role="img" aria-label="Files over time"></svg><div class="tip" id="tip0"></div></div>
+</section>
+
+<section class="band two" style="padding-top:8px">
+  <div>
+    <h2>Time of day</h2>
+    <p class="sub" id="hodS">Total for each hour of the day across the range.</p>
+    <div class="fig sm"><svg id="hod" tabindex="0" role="img" aria-label="Files by hour of day"></svg><div class="tip" id="tip1"></div></div>
+  </div>
+  <div>
+    <h2>Weekday by hour</h2>
+    <p class="sub">Darker cells had more files. Hover or tab to a cell for its count.</p>
+    <div class="hm" id="hm"></div>
+    <div class="scale"><span>0</span><i></i><span id="hmMax">0</span></div>
+    <p class="read" id="hmRead">&nbsp;</p>
+  </div>
+</section>
+
+<section class="band two" style="padding-top:8px">
+  <div>
+    <h2>Accounts</h2>
+    <p class="sub">Who sent files in this range.</p>
+    <div class="scroll"><table id="users"></table></div>
+  </div>
+  <div>
+    <h2>Latest failures</h2>
+    <p class="sub">Failed or incomplete uploads and failed logins.</p>
+    <div class="scroll"><table id="fails"></table></div>
+  </div>
+</section>
+
+<section class="band" style="padding-top:8px">
+  <details id="tbl">
+    <summary>Table of the chart above</summary>
+    <div class="btns" style="margin:10px 0"><button id="copy" type="button">Copy as CSV</button><span class="sample" id="copied"></span></div>
+    <div class="scroll" style="max-height:420px;overflow-y:auto"><table id="buckets"></table></div>
+  </details>
+  <details>
+    <summary>Where the logs live and what gets counted</summary>
+    <p>A file counts as <b>received</b> when xferlog records an incoming transfer (<code>i</code>) that completed (<code>c</code>). If you only drop vsftpd.log, its <code>OK UPLOAD</code> lines are counted instead, so nothing is counted twice. Incomplete transfers and <code>FAIL UPLOAD</code> lines count as failed uploads; <code>FAIL LOGIN</code> lines as failed logins. Times are the server's local time as written in the log.</p>
+    <pre>vsftpd   /var/log/xferlog        xferlog_enable=YES, xferlog_std_format=YES
+         /var/log/vsftpd.log     dual_log_enable=YES (or xferlog_std_format=NO)
+ProFTPD  /var/log/proftpd/xferlog
+Pure-FTPd  AltLog xferlog:/var/log/pureftpd.log
+
+# copy them, rotations included, to your machine
+scp you@ftp-server:'/var/log/xferlog* /var/log/vsftpd.log*' .</pre>
+    <h3>Live view</h3>
+    <p>Run <code>ftpstream.py</code> on the FTP server and open this page through it. It loads the logs already on disk, then adds each new transfer within about a second. It only reads the logs and listens on localhost, so reach it through an SSH tunnel:</p>
+    <pre>ssh -L 8470:localhost:8470 you@ftp-server
+# then open http://localhost:8470</pre>
+  </details>
+</section>
+
+<script>
+{
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const MONS=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const DOWS=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+const MI=Object.fromEntries(MONS.map((m,i)=>[m,i]));
+const RX_X=/^\w{3} (\w{3}) +(\d{1,2}) (\d{2}):(\d{2}):(\d{2}) (\d{4}) (\d+) (\S+) (\d+) (.+) ([ab]) (\S) ([iod]) ([agr]) (\S+) (\S+) (\d) (\S+)(?: ([ci]))?\s*$/;
+const RX_V=/^\w{3} (\w{3}) +(\d{1,2}) (\d{2}):(\d{2}):(\d{2}) (\d{4}) \[pid \d+\] (?:\[([^\]]*)\] )?(?:(OK|FAIL) )?([A-Z]+): Client "([^"]*)"(?:, "(.*?)")?(?:, (\d+) bytes)?/;
+const when=m=>new Date(+m[6],MI[m[1]],+m[2],+m[3],+m[4],+m[5]).getTime();
+const nf=n=>Math.round(n).toLocaleString();
+const fmtB=b=>{const u=['B','KB','MB','GB','TB'];let i=0;while(b>=1024&&i<4){b/=1024;i++}return (i?b.toFixed(b<10?1:0):b)+' '+u[i]};
+const p2=n=>String(n).padStart(2,'0');
+const dLab=t=>{const d=new Date(t);return MONS[d.getMonth()]+' '+d.getDate()};
+const hLab=t=>{const d=new Date(t);return dLab(t)+', '+p2(d.getHours())+':00'};
+const wLab=t=>'Week of '+dLab(t);
+const day0=t=>{const d=new Date(t);return new Date(d.getFullYear(),d.getMonth(),d.getDate()).getTime()};
+const floor=(t,g)=>{const d=new Date(t);if(g==='h')return new Date(d.getFullYear(),d.getMonth(),d.getDate(),d.getHours()).getTime();const x=new Date(d.getFullYear(),d.getMonth(),d.getDate());if(g==='w')x.setDate(x.getDate()-(x.getDay()+6)%7);return x.getTime()};
+const next=(t,g)=>{const d=new Date(t);if(g==='h')d.setHours(d.getHours()+1);else d.setDate(d.getDate()+(g==='w'?7:1));return d.getTime()};
+
+function parse(text){
+  const x=[],v=[];let lines=0,bad=0;
+  for(const ln of text.split(/\r?\n/)){
+    if(!ln.trim())continue;lines++;
+    let m=RX_X.exec(ln);
+    if(m){const dir=m[13];if(dir==='d')continue;const ok=m[19]!=='i';
+      x.push({t:when(m),k:dir==='i'?(ok?'in':'inFail'):(ok?'out':'outFail'),u:m[15],h:m[8],b:+m[9],f:m[10]});continue}
+    m=RX_V.exec(ln);
+    if(m){const ok=m[8]!=='FAIL',vb=m[9];let k=null;
+      if(vb==='UPLOAD')k=ok?'in':'inFail';else if(vb==='DOWNLOAD')k=ok?'out':'outFail';else if(vb==='LOGIN')k=ok?'login':'loginFail';
+      if(k)v.push({t:when(m),k,u:m[7]||'',h:(m[10]||'').replace(/^::ffff:/,''),b:+(m[12]||0),f:m[11]||''});continue}
+    bad++;
+  }
+  return {x,v,lines,bad};
+}
+
+const S={files:[],sample:true,live:false,range:'30',metric:'in',gran:'d'};
+try{const r=localStorage.getItem('ftpc-range');if(r)S.range=r;const g=localStorage.getItem('ftpc-gran');if(g)S.gran=g}catch(e){}
+
+function events(){
+  const X=S.files.flatMap(f=>f.x),V=S.files.flatMap(f=>f.v);
+  const hasX=X.length>0,hasV=V.length>0;
+  const pick=(k,preferX)=>(preferX&&hasX?X:hasV?V:X).filter(e=>e.k===k);
+  return {
+    in:pick('in',true),out:pick('out',true),
+    inFail:hasV?V.filter(e=>e.k==='inFail'):X.filter(e=>e.k==='inFail'),
+    loginFail:V.filter(e=>e.k==='loginFail'),hasV,hasX
+  };
+}
+const METRICS={in:['Received','Files received','files'],out:['Sent','Files sent','files'],inFail:['Failed uploads','Failed uploads','failures'],loginFail:['Failed logins','Failed logins','failed logins']};
+
+function render(){
+  const E=events();
+  const all=[E.in,E.out,E.inFail,E.loginFail];
+  ['range','gran'].forEach(id=>document.querySelectorAll('#'+id+' button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===S[id])));
+  const avail=Object.keys(METRICS).filter(k=>k==='in'||E[k].length);
+  if(!avail.includes(S.metric))S.metric='in';
+  $('#metric').innerHTML=avail.map(k=>`<button data-v="${k}" aria-pressed="${k===S.metric}">${METRICS[k][0]}</button>`).join('');
+  $('#samplenote').style.display=S.sample?'':'none';
+  $('#reset').style.display=S.live?'none':'';
+  $('#chips').innerHTML=S.files.map(f=>`<div class="chip"><b>${esc(f.name)}</b><span class="nw">${f.x.length?'xferlog':f.v.length?'FTP log':f.lines?'not recognised':'empty'} · ${nf(f.x.length+f.v.length)} entries${f.bad?' · '+nf(f.bad)+' skipped':''}</span></div>`).join('');
+  // loops, not Math.max(...arr): months of logs overflow the argument limit
+  let maxT=-Infinity,minT=Infinity;
+  for(const a of all)for(const e of a){if(e.t>maxT)maxT=e.t;if(e.t<minT)minT=e.t}
+  if(S.live){const now=serverNow();if(now>maxT)maxT=now;if(minT===Infinity)minT=day0(now)}
+  if(minT===Infinity){$('#title').textContent='No FTP entries found';$('#lede').textContent='None of the lines matched xferlog or vsftpd log format. Check the help at the bottom of the page.';return clearAll()}
+  let start=minT;
+  if(S.range!=='all'){const d=new Date(day0(maxT));d.setDate(d.getDate()-(+S.range-1));start=Math.max(d.getTime(),day0(minT))}
+  const inR=a=>a.filter(e=>e.t>=start&&e.t<=maxT);
+  const rec=inR(E.in),fails=inR(E.inFail),cur=inR(E[S.metric]);
+  const days=Math.max(1,Math.round((day0(maxT)-day0(start))/864e5)+1);
+  // hour of day + weekday grid, received
+  const hod=Array(24).fill(0),grid=Array.from({length:7},()=>Array(24).fill(0));
+  for(const e of cur){const d=new Date(e.t);hod[d.getHours()]++;grid[(d.getDay()+6)%7][d.getHours()]++}
+  const rh=Array(24).fill(0);const byDay=new Map();
+  for(const e of rec){const d=new Date(e.t);rh[d.getHours()]++;const k=day0(e.t);byDay.set(k,(byDay.get(k)||0)+1)}
+  const bh=rh.indexOf(Math.max(...rh));
+  let bd=null;for(const [k,n] of byDay)if(!bd||n>bd[1])bd=[k,n];
+  const users=new Map();
+  for(const e of rec){const u=users.get(e.u)||{n:0,b:0,t:0};u.n++;u.b+=e.b;u.t=Math.max(u.t,e.t);users.set(e.u,u)}
+  const zeroDays=days-byDay.size;
+  // headline
+  const rl=dLab(start)+' to '+dLab(maxT);
+  if(rec.length){
+    $('#title').textContent=`Most files arrive between ${p2(bh)}:00 and ${p2((bh+1)%24)}:00`;
+    $('#lede').textContent=`${nf(rec.length)} files received ${rl} from ${users.size} account${users.size===1?'':'s'}.`+(zeroDays?` ${zeroDays} day${zeroDays===1?'':'s'} had no files at all.`:'');
+  }else{$('#title').textContent='No files received in this range';$('#lede').textContent=rl+'.'}
+  const tiles=[
+    ['Files received',nf(rec.length),rl],
+    ['Average per day',(rec.length/days).toFixed(rec.length/days<10?1:0),days+' day'+(days===1?'':'s')],
+    ['Busiest hour',rec.length?p2(bh)+':00':'–',rec.length?nf(rh[bh])+' files in total':''],
+    ['Busiest day',bd?dLab(bd[0]):'–',bd?nf(bd[1])+' files':''],
+    ['Data received',fmtB(rec.reduce((s,e)=>s+e.b,0)),''],
+    ['Failed uploads',nf(fails.length),rec.length+fails.length?((fails.length/(rec.length+fails.length))*100).toFixed(1)+'% of attempts':'']
+  ];
+  $('#tiles').innerHTML=tiles.map(t=>`<div class="tile"><span>${t[0]}</span><b class="${t[0]==='Failed uploads'&&fails.length?'flag':''}">${esc(t[1])}</b><small>${esc(t[2])}</small></div>`).join('');
+  // main series
+  const g=S.gran,lab=g==='h'?hLab:g==='d'?dLab:wLab;
+  const cnt=new Map();for(const e of cur){const k=floor(e.t,g);cnt.set(k,(cnt.get(k)||0)+1)}
+  const data=[];for(let t=floor(start,g);t<=maxT;t=next(t,g))data.push({t,v:cnt.get(t)||0,l:lab(t)});
+  const unit=METRICS[S.metric][2];
+  $('#mainT').textContent=METRICS[S.metric][1]+(g==='h'?' per hour':g==='d'?' per day':' per week');
+  const peak=data.reduce((a,b)=>b.v>a.v?b:a,data[0]);
+  $('#mainS').textContent=`${nf(cur.length)} ${unit}, ${rl}. Peak ${nf(peak.v)} on ${peak.l}.`+(g==='w'&&data.length?' First and last weeks may be partial.':'')+(S.live?(g==='w'?' This week':g==='d'?' Today':' This hour')+' is still filling.':'');
+  setChart($('#main'),$('#tip0'),data,d=>[nf(d.v)+' '+unit,d.l]);
+  setChart($('#hod'),$('#tip1'),hod.map((v,i)=>({v,l:p2(i)+':00'})),d=>[nf(d.v)+' '+unit,`${d.l} to ${d.l.slice(0,2)}:59 · ${(d.v/days).toFixed(1)} a day`]);
+  $('#hodS').textContent=`Total ${METRICS[S.metric][1].toLowerCase()} in each hour of the day, ${rl}.`;
+  // heatmap
+  const hmax=Math.max(1,...grid.flat());$('#hmMax').textContent=nf(hmax);
+  const DN=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+  let h='<span></span>'+Array.from({length:24},(_,i)=>`<span class="hx">${i%3?'':p2(i)}</span>`).join('');
+  grid.forEach((row,r)=>{h+=`<span>${DN[r]}</span>`+row.map((v,c)=>`<i tabindex="0" data-r="${DN[r]}" data-c="${c}" data-v="${v}" aria-label="${DN[r]} ${p2(c)}:00, ${v} ${unit}" style="${v?`background:color-mix(in oklab,var(--acc) ${Math.round(12+88*v/hmax)}%,var(--cell0))`:''}"></i>`).join('')});
+  const hmFocus=document.activeElement?.closest?.('.hm i');const keep=hmFocus?[hmFocus.dataset.r,hmFocus.dataset.c]:null;
+  $('#hm').innerHTML=h;
+  if(keep){const c=$(`#hm i[data-r="${keep[0]}"][data-c="${keep[1]}"]`);c&&c.focus()}else $('#hmRead').innerHTML='&nbsp;';
+  // users
+  const ul=[...users].sort((a,b)=>b[1].n-a[1].n);
+  $('#users').innerHTML=ul.length?`<thead><tr><th>Account</th><th class="n">Files</th><th class="n">Data</th><th class="n hide-s">Last file</th></tr></thead><tbody>`+ul.slice(0,12).map(([u,d])=>`<tr><td>${esc(u||'(unknown)')}</td><td class="n">${nf(d.n)}</td><td class="n">${fmtB(d.b)}</td><td class="n hide-s">${esc(hLab(d.t).replace(':00',':'+p2(new Date(d.t).getMinutes())))}</td></tr>`).join('')+'</tbody>':'<tbody><tr><td class="empty">No files received in this range.</td></tr></tbody>';
+  const fl=[...fails.map(e=>({...e,w:'Upload'})),...inR(E.loginFail).map(e=>({...e,w:'Login'}))].sort((a,b)=>b.t-a.t).slice(0,10);
+  $('#fails').innerHTML=fl.length?`<thead><tr><th>When</th><th>What</th><th>Account</th><th>Detail</th></tr></thead><tbody>`+fl.map(e=>{const d=new Date(e.t);return `<tr><td class="nw">${dLab(e.t)} ${p2(d.getHours())}:${p2(d.getMinutes())}</td><td>${e.w}</td><td>${esc(e.u||'–')}</td><td class="f">${esc(e.f||e.h)}</td></tr>`}).join('')+'</tbody>':'<tbody><tr><td class="empty">No failures in this range.</td></tr></tbody>';
+  // table view
+  S.rows=data;
+  $('#buckets').innerHTML=`<thead><tr><th>${g==='h'?'Hour':g==='d'?'Day':'Week'}</th><th class="n">${esc(METRICS[S.metric][1])}</th></tr></thead><tbody>`+data.slice().reverse().map(d=>`<tr><td>${esc(d.l)}</td><td class="n">${nf(d.v)}</td></tr>`).join('')+'</tbody>';
+}
+function clearAll(){['#tiles','#users','#fails','#buckets','#hm'].forEach(s=>$(s).innerHTML='');setChart($('#main'),$('#tip0'),[],()=>[]);setChart($('#hod'),$('#tip1'),[],()=>[])}
+
+// column chart
+function ticks(max){const raw=max/4,p=10**Math.floor(Math.log10(raw||1));const st=[1,2,5,10].map(k=>k*p).find(s=>s>=raw)||p;const out=[];for(let v=0;;v+=st){out.push(v);if(v>=max&&out.length>1)break}return out}
+function setChart(svg,tip,data,fmt){svg._d={data,fmt,tip};draw(svg)}
+function draw(s){
+  const D=s._d;if(!D)return;const W=s.clientWidth,H=s.clientHeight;if(!W||!H)return;
+  const n=D.data.length;if(!n){s.innerHTML='';return}
+  const m={l:W<520?34:46,r:8,t:12,b:26},iw=W-m.l-m.r,ih=H-m.t-m.b;
+  let mx=1;for(const d of D.data)if(d.v>mx)mx=d.v;
+  const tk=ticks(mx),top=tk[tk.length-1];
+  const y=v=>m.t+ih-v/top*ih,bw=iw/n,base=m.t+ih;
+  let o=tk.map(v=>`<line x1="${m.l}" x2="${W-m.r}" y1="${y(v)}" y2="${y(v)}" stroke="var(--${v?'line':'axis'})"/><text x="${m.l-8}" y="${y(v)+4}" text-anchor="end">${v>=1e4?(v/1e3)+'K':v.toLocaleString()}</text>`).join('');
+  if(bw>=3){
+    const w=Math.min(24,Math.max(1.5,bw-(bw>6?3:1)));
+    o+=D.data.map((d,i)=>{if(!d.v)return'';const x=m.l+i*bw+(bw-w)/2,yt=y(d.v),r=Math.min(4,w/2,base-yt);return `<path class="bar" data-i="${i}" fill="var(--acc)" d="M${x},${base}V${yt+r}Q${x},${yt} ${x+r},${yt}H${x+w-r}Q${x+w},${yt} ${x+w},${yt+r}V${base}Z"/>`}).join('');
+  }else{
+    let p=`M${m.l},${base}`;D.data.forEach((d,i)=>{p+=`V${y(d.v)}H${m.l+(i+1)*bw}`});p+=`V${base}Z`;
+    o+=`<path d="${p}" fill="var(--acc)"/>`;
+  }
+  const every=Math.max(1,Math.ceil(n/Math.max(2,Math.floor(iw/(W<520?64:92)))));
+  for(let i=0;i<n;i+=every){const L=D.data[i].l.replace('Week of ','');o+=`<text x="${m.l+i*bw+bw/2}" y="${H-6}" text-anchor="${i===0&&bw<20?'start':'middle'}">${esc(W<520?L.split(',')[0]:L)}</text>`}
+  o+=`<line id="xh" x1="0" x2="0" y1="${m.t}" y2="${base}" stroke="var(--ink)" stroke-width="1" opacity="0"/><rect x="${m.l}" y="${m.t}" width="${iw}" height="${ih}" fill="transparent"/>`;
+  s.innerHTML=o;s._g={m,bw,y,W};
+  if(s._i>=0)show(s,s._i);  // live redraws keep the hovered bar's tooltip
+}
+function show(s,i){
+  const D=s._d,G=s._g;if(!D||!G||!D.data.length)return;i=Math.max(0,Math.min(D.data.length-1,i));s._i=i;
+  const d=D.data[i],x=G.m.l+i*G.bw+G.bw/2,xh=s.querySelector('#xh');
+  xh.setAttribute('x1',x);xh.setAttribute('x2',x);xh.setAttribute('opacity',G.bw<10?.35:0);
+  s.querySelectorAll('.bar').forEach(b=>b.style.opacity=+b.dataset.i===i?1:.55);
+  const [a,b]=D.fmt(d);D.tip.replaceChildren();const st=document.createElement('b');st.textContent=a;D.tip.append(st,document.createTextNode(b));
+  D.tip.style.left=Math.max(70,Math.min(G.W-70,x))+'px';D.tip.style.top=Math.max(40,G.y(d.v)-8)+'px';D.tip.style.opacity=1;
+}
+function hide(s){s._i=-1;if(s._d)s._d.tip.style.opacity=0;s.querySelectorAll('.bar').forEach(b=>b.style.opacity=1);const xh=s.querySelector('#xh');if(xh)xh.setAttribute('opacity',0)}
+for(const s of [$('#main'),$('#hod')]){
+  s._i=-1;
+  s.addEventListener('pointermove',e=>{const G=s._g;if(!G)return;const r=s.getBoundingClientRect();show(s,Math.floor((e.clientX-r.left-G.m.l)/G.bw))});
+  s.addEventListener('pointerleave',()=>hide(s));s.addEventListener('blur',()=>hide(s));
+  s.addEventListener('focus',()=>show(s,s._d?.data.length-1));
+  s.addEventListener('keydown',e=>{if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();show(s,(s._i<0?0:s._i)+(e.key==='ArrowLeft'?-1:1))}});
+}
+const ro=new ResizeObserver(es=>es.forEach(e=>draw(e.target.querySelector('svg'))));
+document.querySelectorAll('.fig').forEach(f=>ro.observe(f));
+
+const hmShow=e=>{const c=e.target.closest('.hm i');if(!c)return;const v=+c.dataset.v;$('#hmRead').innerHTML=`<b>${esc(c.dataset.r)} ${p2(c.dataset.c)}:00</b> · ${nf(v)} ${esc(METRICS[S.metric][2])}`};
+$('#hm').addEventListener('pointerover',hmShow);$('#hm').addEventListener('focusin',hmShow);
+
+// controls
+const seg=(id,key)=>$(id).addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;S[key]=b.dataset.v;try{localStorage.setItem('ftpc-'+key,S[key])}catch(_){}render()});
+seg('#range','range');seg('#gran','gran');seg('#metric','metric');
+$('#copy').addEventListener('click',async()=>{const csv='bucket,count\n'+(S.rows||[]).map(d=>`"${d.l}",${d.v}`).join('\n');try{await navigator.clipboard.writeText(csv);$('#copied').textContent='Copied '+(S.rows||[]).length+' rows.'}catch(e){$('#copied').textContent='Copy was blocked by the browser.'}});
+
+async function readFile(f){
+  if(/\.gz$/i.test(f.name)&&'DecompressionStream' in window)return await new Response(f.stream().pipeThrough(new DecompressionStream('gzip'))).text();
+  return await f.text();
+}
+async function load(list){
+  if(!list.length)return;
+  if(S.sample){S.files=[];S.sample=false}
+  $('#lede').textContent='Reading '+list.length+' file'+(list.length>1?'s':'')+'…';
+  for(const f of list){try{const r=parse(await readFile(f));S.files=S.files.filter(x=>x.name!==f.name);S.files.push({name:f.name,...r})}catch(e){S.files.push({name:f.name,x:[],v:[],lines:0,bad:0})}}
+  render();
+}
+$('#pick').addEventListener('change',e=>{load([...e.target.files]);e.target.value=''});
+const dz=$('#drop');
+addEventListener('dragover',e=>{e.preventDefault();dz.classList.add('on')});
+addEventListener('dragleave',e=>{if(!e.relatedTarget)dz.classList.remove('on')});
+addEventListener('drop',e=>{e.preventDefault();dz.classList.remove('on');load([...e.dataTransfer.files])});
+$('#reset').addEventListener('click',()=>{sample();render()});
+
+// live: when ftpstream.py serves this page, load the logs on disk, then follow new lines
+const L={since:'',es:null,skew:0,last:0,timer:0,state:'',tick:0,flash:0};
+const serverNow=()=>Date.now()+L.skew;  // the logs are in the server's local time
+const hm=t=>{const d=new Date(t);return p2(d.getHours())+':'+p2(d.getMinutes())+':'+p2(d.getSeconds())};
+function setLive(state){
+  L.state=state;const el=$('#live');el.hidden=false;el.className='live '+state;
+  const last=L.last?` · last entry <b>${hm(L.last)}</b>`:' · waiting for the next transfer';
+  $('#liveTxt').innerHTML=state==='ok'?'<b>Live</b>'+last:state==='down'?'<b>Reconnecting…</b> the charts show everything up to the drop':'<b>Connecting…</b>';
+}
+async function history(){
+  const r=await fetch('history',{cache:'no-store'});
+  if(!r.ok||!(r.headers.get('content-type')||'').includes('json'))throw new Error('no live server');
+  const j=await r.json();
+  const m=/^(\d+)-(\d+)-(\d+)T(\d+):(\d+):(\d+)$/.exec(j.now||'');
+  if(m)L.skew=new Date(+m[1],m[2]-1,+m[3],+m[4],+m[5],+m[6]).getTime()-Date.now();
+  S.sample=false;S.live=true;
+  S.files=j.files.map(f=>({name:f.name,...parse(f.text)}));
+  L.since=j.since;L.last=0;
+  for(const f of S.files)for(const e of f.x.concat(f.v))if(e.t>L.last)L.last=e.t;
+}
+function add(name,line){
+  let f=S.files.find(x=>x.name===name);
+  if(!f){f={name,x:[],v:[],lines:0,bad:0};S.files.push(f)}
+  const r=parse(line);
+  for(const e of r.x)f.x.push(e);for(const e of r.v)f.v.push(e);
+  f.lines+=r.lines;f.bad+=r.bad;
+  for(const e of r.x.concat(r.v))if(e.t>L.last)L.last=e.t;
+  if(!L.timer)L.timer=setTimeout(()=>{L.timer=0;render();setLive('ok');
+    const el=$('#live');el.classList.add('flash');clearTimeout(L.flash);L.flash=setTimeout(()=>el.classList.remove('flash'),600)},800);
+}
+function connect(){
+  if(L.es)L.es.close();
+  const es=new EventSource('events?since='+encodeURIComponent(L.since));L.es=es;
+  es.onopen=()=>setLive('ok');
+  es.onmessage=e=>{if(e.lastEventId)L.since=e.lastEventId;try{const d=JSON.parse(e.data);add(d.f,d.l)}catch(_){}};
+  es.addEventListener('reset',async()=>{es.close();setLive('down');try{await history();render();connect()}catch(_){setTimeout(()=>es.dispatchEvent(new Event('reset')),5000)}});
+  es.onerror=()=>{if(es.readyState!==EventSource.CLOSED)setLive('down');else setTimeout(connect,5000)};  // the browser retries by itself, resuming where it left off
+}
+async function startup(){
+  if(/^https?:$/.test(location.protocol)){
+    try{
+      setLive('');$('#lede').textContent='Loading logs from the server…';
+      await history();
+      $('#dropMsg').innerHTML='<strong>Following the server’s logs.</strong> New transfers appear here within a couple of seconds. You can still drop older logs to add them.';
+      render();connect();
+      L.tick=setInterval(render,60000);  // move "now" along even when nothing arrives
+      return;
+    }catch(e){$('#live').hidden=true}
+  }
+  sample();render();
+}
+
+// sample: 60 days of a made-up server, written as real log lines and parsed like your files
+function sample(){
+  let seed=20261209;const rnd=()=>(seed=seed*16807%2147483647)/2147483647;const ri=(a,b)=>a+Math.floor(rnd()*(b-a+1));
+  const now=Date.now(),X=[],V=[],ds=t=>{const d=new Date(t);return `${DOWS[d.getDay()]} ${MONS[d.getMonth()]} ${String(d.getDate()).padStart(2,' ')} ${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())} ${d.getFullYear()}`};
+  const hosts={acme_edi:'203.0.113.24',warehouse:'198.51.100.7',scanner01:'10.20.1.15',partner_ftp:'192.0.2.88'};
+  const put=(t,u,dir,file,size,fail)=>{if(t>now)return;const h=hosts[u];X.push([t,`${ds(t)} ${ri(1,9)} ${h} ${size} ${file} b _ ${dir} r ${u} ftp 0 * ${fail?'i':'c'}`]);
+    if(dir==='i')V.push([t,`${ds(t)} [pid ${ri(1000,9999)}] [${u}] ${fail?'FAIL':'OK'} UPLOAD: Client "::ffff:${h}", "${file}", ${fail?ri(0,size):size} bytes, ${(rnd()*900+50).toFixed(2)}Kbyte/sec`]);
+    else V.push([t,`${ds(t)} [pid ${ri(1000,9999)}] [${u}] OK DOWNLOAD: Client "::ffff:${h}", "${file}", ${size} bytes, ${(rnd()*900+50).toFixed(2)}Kbyte/sec`])};
+  const d0=new Date(day0(now));d0.setDate(d0.getDate()-59);
+  for(let i=0;i<60;i++){
+    const d=new Date(d0);d.setDate(d.getDate()+i);const wd=d.getDay(),at=(h,mn)=>{const x=new Date(d);x.setHours(h,mn,ri(0,59));return x.getTime()};
+    if(i===42)continue;
+    if(wd>0&&wd<6){for(let k=ri(9,22);k--;)put(at(ri(5,6),ri(0,59)),'acme_edi','i',`/inbound/orders_${d.getMonth()+1}${p2(d.getDate())}_${k}.edi`,ri(4e3,9e4),rnd()<.02);
+      for(let k=ri(2,6);k--;)put(at(ri(13,15),ri(0,59)),'scanner01','i',`/scans/scan_${ri(1e4,99999)}.pdf`,ri(2e5,3e6),rnd()<.03)}
+    for(let h=8;h<=18;h++)for(let k=ri(0,wd%6?3:1);k--;)put(at(h,ri(0,59)),'warehouse','i',`/stock/count_${p2(h)}_${k}.csv`,ri(800,2e4),rnd()<.01);
+    if(wd===1)for(let k=ri(20,38);k--;)put(at(ri(9,10),ri(0,59)),'partner_ftp','i',`/partner/batch_${k}.xml`,ri(1e4,4e5),rnd()<.02);
+    for(let k=ri(1,4);k--;)put(at(ri(7,17),ri(0,59)),'warehouse','o',`/outbound/picklist_${k}.csv`,ri(2e3,9e3),false);
+    if(rnd()<.3)V.push([at(ri(0,4),ri(0,59)),`${ds(at(ri(0,4),ri(0,59)))} [pid ${ri(1000,9999)}] [admin] FAIL LOGIN: Client "::ffff:45.${ri(1,250)}.${ri(1,250)}.${ri(1,250)}"`]);
+  }
+  const txt=a=>a.sort((p,q)=>p[0]-q[0]).map(r=>r[1]).join('\n');
+  S.files=[{name:'xferlog (sample)',...parse(txt(X))},{name:'vsftpd.log (sample)',...parse(txt(V))}];S.sample=true;
+}
+startup();
+}
+</script>
+</body>
+</html>
